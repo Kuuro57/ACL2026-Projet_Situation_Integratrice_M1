@@ -55,6 +55,31 @@ export function createEventController(eventService) {
             } catch (error) {
                 return respondToError(error, res, "Erreur lors de la suppression du rendez-vous.");
             }
+        },
+
+        // Le fichier est proposé au téléchargement avec le nom de l'agenda
+        exportIcs(req, res) {
+            try {
+                const { name, content } = eventService.exportIcs(res.locals.user?.id, req.params.calendarId);
+                const fileName = `${name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim() || "agenda"}.ics`;
+                res.attachment(fileName);
+                res.set("Content-Type", "text/calendar; charset=utf-8");
+                return res.send(content);
+            } catch (error) {
+                return respondToError(error, res, "Erreur lors de l'export de l'agenda.");
+            }
+        },
+
+        // Le corps est le texte brut du fichier .ics ; le fuseau du navigateur sert aux heures sans fuseau
+        importIcs(req, res) {
+            try {
+                const result = eventService.importIcs(
+                    res.locals.user?.id, req.params.calendarId, req.body, req.query.timeZone
+                );
+                return res.status(200).json(result);
+            } catch (error) {
+                return respondToError(error, res, "Erreur lors de l'import du fichier .ics.");
+            }
         }
     };
 }

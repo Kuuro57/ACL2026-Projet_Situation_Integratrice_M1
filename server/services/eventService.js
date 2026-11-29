@@ -1,7 +1,12 @@
 import { ApplicationError } from "../errors/applicationError.js";
+import { DateTime } from "luxon";
+import { parseIcs, toIcs } from "../ics/ics.js";
 
 const editableFields = new Set(["start", "duration", "title", "description", "reminderTime"]);
 const writePermissions = new Set(["proprietaire", "editeur"]);
+const readPermissions = new Set(["proprietaire", "editeur", "visiteur"]);
+// Évite qu'un seul fichier remplisse la base
+const MAX_IMPORTED_EVENTS = 5000;
 
 function invalidInput(message) {
     return new ApplicationError("INVALID_EVENT_INPUT", message);
@@ -126,6 +131,18 @@ export class EventService {
         }
     }
 
+    // Tous les membres de l'agenda peuvent le lire, donc l'exporter.
+    requireCalendarRead(userId, calendarId) {
+        const calendar = this.eventRepository.findCalendarAccess(calendarId, userId);
+        if (!calendar) {
+            throw new ApplicationError("CALENDAR_NOT_FOUND", "Calendrier introuvable.");
+        }
+        if (!readPermissions.has(calendar.permission)) {
+            throw new ApplicationError("CALENDAR_ACCESS_DENIED", "Vous ne pouvez pas consulter ce calendrier.");
+        }
+        return calendar;
+    }
+
     // Un même rendez-vous peut apparaître dans plusieurs calendriers.
     // Avant de le changer pour tout le monde, on vérifie les droits sur chacun d'eux.
     requireEventWrite(userId, calendarId, eventId) {
@@ -183,6 +200,80 @@ export class EventService {
             this.requireCalendarWrite(userId, calendar);
             this.requireEventWrite(userId, calendar, id);
             return this.eventRepository.delete(calendar, id);
+        });
+    }
+
+    /**
+     * Exporte tous les rendez-vous de l'agenda au format iCalendar.
+     * @returns {{ name: string, content: string }} Nom de l'agenda et contenu du fichier .ics
+     */
+    exportIcs(userId, calendarId) {
+        this.requireUser(userId);
+        const id = parseId(calendarId);
+
+        return this.eventRepository.transaction(() => {
+            const calendar = this.requireCalendarRead(userId, id);
+            const events = this.eventRepository.findAllByCalendar(id);
+            return { name: calendar.name, content: toIcs(calendar, events) };
+        });
+    }
+
+    /**
+     * Importe les VEVENT d'un fichier .ics dans l'agenda, en une seule transaction.
+     * Un rendez-vous déjà présent (même début, durée et titre) n'est pas recréé,
+     * ce qui permet de réimporter un fichier sans tout dupliquer.
+     * @param {string} userId Utilisateur connecté
+     * @param {string|number} calendarId Agenda de destination
+     * @param {string} text Contenu du fichier
+     * @param {string} [timeZone] Fuseau IANA des heures sans fuseau dans le fichier
+     * @returns {{ imported: number, duplicates: number, skipped: number }}
+     */
+    importIcs(userId, calendarId, text, timeZone) {
+        this.requireUser(userId);
+        const id = parseId(calendarId);
+        if (typeof text !== "string" || !text.trim()) {
+            throw invalidInput("Le fichier .ics est vide.");
+        }
+
+        // Un fuseau inconnu envoyé par le client ne doit pas faire rejeter tout le fichier
+        const zone = typeof timeZone === "string" && DateTime.now().setZone(timeZone).isValid ? timeZone : undefined;
+        const parsed = parseIcs(text, zone);
+        if (!parsed) {
+            throw invalidInput("Le fichier n'est pas un fichier iCalendar (.ics) valide.");
+        }
+        if (parsed.events.length > MAX_IMPORTED_EVENTS) {
+            throw invalidInput(`Le fichier contient trop de rendez-vous (${MAX_IMPORTED_EVENTS} au maximum).`);
+        }
+
+        // On repasse par la même validation qu'un rendez-vous créé à la main
+        const events = [];
+        let skipped = parsed.skipped;
+        for (const event of parsed.events) {
+            try {
+                events.push(validateData(event));
+            } catch {
+                skipped++;
+            }
+        }
+
+        const keyOf = event => `${event.start}|${event.duration}|${event.title}`;
+        return this.eventRepository.transaction(() => {
+            this.requireCalendarWrite(userId, id);
+            const existing = new Set(this.eventRepository.findAllByCalendar(id).map(keyOf));
+
+            let imported = 0;
+            let duplicates = 0;
+            for (const event of events) {
+                const key = keyOf(event);
+                if (existing.has(key)) {
+                    duplicates++;
+                    continue;
+                }
+                this.eventRepository.create(id, event);
+                existing.add(key);
+                imported++;
+            }
+            return { imported, duplicates, skipped };
         });
     }
 }

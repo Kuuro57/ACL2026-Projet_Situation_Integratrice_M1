@@ -66,6 +66,13 @@ export class EventRepository {
     }
 
     /**
+     * Renvoie tous les RDV du calendrier, triés par date de début.
+     */
+    findAllByCalendar(calendarId) {
+        return this.eventDao.findAllByCalendar(calendarId).map(toEvent);
+    }
+
+    /**
      * Enregistre les champs du rendez-vous et renvoie l'objet créé avec son id.
      */
     create(calendarId, { start, duration, title, description = null, reminderTime = null }) {
