@@ -1,5 +1,6 @@
 const SCROLL_TO_HOUR = 7;
 const MONTH_EVENTS_SHOWN = 3;
+const NOW_LINE_REFRESH = 60 * 1000;
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const calendarId = document.querySelector("#calendar").dataset.calendarId;
@@ -48,6 +49,8 @@ let hasScrolled = false;
 let canWrite = false;
 let editedEvent = null;
 let calendarName = "";
+let nowLine = null;
+let nowLineDay = null;
 
 function mondayOf(date) {
     const result = new Date(date);
@@ -169,9 +172,22 @@ function renderEvent(event, dayStart, dayEnd) {
     return block;
 }
 
+// Place le trait rouge à l'heure actuelle. Au passage à minuit on redessine la grille
+function positionNowLine() {
+    if (!nowLine || !nowLine.isConnected) return;
+    const now = new Date();
+    if (!isSameDay(now, nowLineDay)) {
+        loadPeriod();
+        return;
+    }
+    const minutes = now.getHours() * 60 + now.getMinutes();
+    nowLine.style.top = `${minutes / (24 * 60) * 100}%`;
+}
+
 // Vue jour (1 colonne) et vue semaine (7 colonnes)
 function renderTimeGrid(days, events) {
     const today = new Date();
+    nowLine = null;
 
     grid.className = "time-grid";
     grid.style.setProperty("--days", days.length);
@@ -197,6 +213,15 @@ function renderTimeGrid(days, events) {
             if (block) columns[index].append(block);
         }
     });
+
+    // Ajouté après les rdv pour être dessiné par-dessus
+    const todayIndex = days.findIndex(day => isSameDay(day, today));
+    if (todayIndex !== -1) {
+        nowLine = createElement("div", "now-line");
+        nowLineDay = days[todayIndex];
+        columns[todayIndex].append(nowLine);
+        positionNowLine();
+    }
 
     // On descend à 7h au premier affichage de la grille (et en revenant de la vue mois)
     if (!hasScrolled) {
@@ -632,4 +657,5 @@ document.querySelector("#current-period").addEventListener("click", () => {
     loadPeriod();
 });
 
+setInterval(positionNowLine, NOW_LINE_REFRESH);
 loadPeriod();

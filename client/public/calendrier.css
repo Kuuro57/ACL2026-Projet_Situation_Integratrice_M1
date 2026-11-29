@@ -3,6 +3,7 @@
   --line: #dedede;
   --line-light: #f0f0f0;
   --accent: #252525;
+  --now: #dd635a;
   font-family: Arial, sans-serif;
   color: #252525;
   background: #f5f5f5;
@@ -208,6 +209,30 @@ button:hover {
   font-size: 0.8rem;
 }
 
+/* Trait de l'heure actuelle, sous les en-têtes collants (z-index 2) */
+.now-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--now);
+  pointer-events: none;
+}
+
+/* Pastille au début du trait */
+.now-line::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--now);
+}
+
 .event-time {
   font-size: 0.75rem;
   color: #666666;
@@ -258,6 +283,20 @@ button:hover {
   background: #fafafa;
 }
 
+/* Case du jour actuel : même rouge que le trait des vues jour/semaine */
+.month-day.today {
+  color: #ffffff;
+  background: var(--now);
+}
+
+.month-day.today:hover {
+  background: #b3261e;
+}
+
+.month-day.today .month-more {
+  color: #ffffff;
+}
+
 .month-day-number {
   align-self: flex-start;
   min-width: 26px;
@@ -268,8 +307,8 @@ button:hover {
 }
 
 .month-day.today .month-day-number {
-  color: #ffffff;
-  background: var(--accent);
+  color: var(--now);
+  background: #ffffff;
 }
 
 .month-event {
