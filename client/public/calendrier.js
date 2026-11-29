@@ -169,6 +169,46 @@ function renderEvent(event, dayStart, dayEnd) {
     return block;
 }
 
+// Heure pile (0-23) sous le pointeur dans une colonne jour
+function hourAt(column, clientY) {
+    const rect = column.getBoundingClientRect();
+    const hour = Math.floor((clientY - rect.top) / rect.height * 24);
+    return Math.min(Math.max(hour, 0), 23);
+}
+
+// Clic sur un créneau vide : nouveau rdv d'une heure, avec un aperçu au survol
+function enableSlotCreation(column, day) {
+    const preview = createElement("div", "slot-preview");
+    preview.hidden = true;
+    preview.style.height = `${1 / 24 * 100}%`;
+    column.classList.add("can-add");
+    column.append(preview);
+
+    const slotStart = (hour) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour);
+
+    column.addEventListener("mousemove", (mouseEvent) => {
+        // Au survol d'un rdv, le clic ouvre sa modification
+        if (mouseEvent.target.closest(".event")) {
+            preview.hidden = true;
+            return;
+        }
+        const hour = hourAt(column, mouseEvent.clientY);
+        preview.style.top = `${hour / 24 * 100}%`;
+        preview.textContent = `${timeFormat.format(slotStart(hour))} – ${timeFormat.format(slotStart(hour + 1))}`;
+        preview.hidden = false;
+    });
+
+    column.addEventListener("mouseleave", () => {
+        preview.hidden = true;
+    });
+
+    column.addEventListener("click", (clickEvent) => {
+        if (clickEvent.target.closest(".event")) return;
+        preview.hidden = true;
+        openEventDialog(null, slotStart(hourAt(column, clickEvent.clientY)));
+    });
+}
+
 // Vue jour (1 colonne) et vue semaine (7 colonnes)
 function renderTimeGrid(days, events) {
     const today = new Date();
@@ -186,6 +226,7 @@ function renderTimeGrid(days, events) {
     const columns = days.map((day) => {
         const column = createElement("div", "day-column");
         column.classList.toggle("today", isSameDay(day, today));
+        if (canWrite) enableSlotCreation(column, day);
         grid.append(column);
         return column;
     });
@@ -383,7 +424,8 @@ function fromInputValue(value) {
     return new Date(year, month - 1, day, hours, minutes);
 }
 
-function openEventDialog(event = null) {
+// start : début proposé pour un nouveau rdv (créneau cliqué), sinon 9h le jour affiché
+function openEventDialog(event = null, start = null) {
     editedEvent = event;
     eventForm.reset();
     eventFormMessage.textContent = "";
@@ -403,10 +445,10 @@ function openEventDialog(event = null) {
         }
         fields.reminderTime.value = event.reminderTime ?? "";
     } else {
-        const start = new Date(current);
-        start.setHours(9, 0, 0, 0);
-        fields.start.value = toInputValue(start);
-        fields.end.value = toInputValue(new Date(start.getTime() + 60 * 60 * 1000));
+        const begin = start ? new Date(start) : new Date(current);
+        if (!start) begin.setHours(9, 0, 0, 0);
+        fields.start.value = toInputValue(begin);
+        fields.end.value = toInputValue(new Date(begin.getTime() + 60 * 60 * 1000));
     }
 
     eventDialog.showModal();
