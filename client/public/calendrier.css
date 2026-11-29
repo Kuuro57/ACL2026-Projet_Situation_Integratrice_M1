@@ -233,6 +233,29 @@ button:hover {
   background: var(--now);
 }
 
+.day-column.can-add {
+  cursor: pointer;
+}
+
+/* Ajoutée avant les rdv dans la colonne : elle passe dessous */
+.slot-preview {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  padding: 2px 6px;
+  border: 2px dashed var(--accent);
+  border-radius: 4px;
+  background: rgb(37 37 37 / 6%);
+  color: #666666;
+  font-size: 0.75rem;
+  pointer-events: none;
+  transition: top 80ms ease;
+}
+
+.slot-preview[hidden] {
+  display: none;
+}
+
 .event-time {
   font-size: 0.75rem;
   color: #666666;
