@@ -144,4 +144,49 @@ export class CalendarRepository {
     delete(calendarId) {
         return this.calendarDao.delete(calendarId);
     }
+
+    /**
+     * Liste les membres du calendrier, le propriétaire en premier
+     * @param {number} calendarId Identifiant du calendrier
+     * @returns {{ username: string, permission: string }[]} Membres du calendrier
+     */
+    findMembers(calendarId) {
+        return this.calendarDao.findMembers(calendarId).map(({ username, permission }) => ({ username, permission }));
+    }
+
+    /**
+     * Renvoie un membre du calendrier
+     * @param {number} calendarId Identifiant du calendrier
+     * @param {string} userId Identifiant de l'utilisateur
+     * @returns {?{ username: string, permission: string }} Le membre, ou null s'il n'en fait pas partie
+     */
+    findMember(calendarId, userId) {
+        const row = this.calendarDao.findMember(calendarId, userId);
+        return row ? { username: row.username, permission: row.permission } : null;
+    }
+
+    /**
+     * Change le droit d'un membre et le renvoie
+     * @param {number} calendarId Identifiant du calendrier
+     * @param {string} userId Identifiant du membre
+     * @param {string} permission Label du nouveau droit
+     * @returns {{ username: string, permission: string }} Le membre avec son nouveau droit
+     * @throws {Error} Si le membre ou la permission n'existe pas
+     */
+    updateMemberPermission(calendarId, userId, permission) {
+        if (!this.calendarDao.updateMemberPermission(calendarId, userId, permission)) {
+            throw new Error(`Impossible de donner le droit ${permission} à ce membre.`);
+        }
+        return this.findMember(calendarId, userId);
+    }
+
+    /**
+     * Retire un membre du calendrier
+     * @param {number} calendarId Identifiant du calendrier
+     * @param {string} userId Identifiant du membre
+     * @returns {boolean} true si le membre a été retiré
+     */
+    removeMember(calendarId, userId) {
+        return this.calendarDao.removeMember(calendarId, userId);
+    }
 }

@@ -19,7 +19,7 @@
             aria-haspopup="menu" aria-expanded="false" aria-controls="calendar-actions-menu" hidden>Actions</button>
           <div id="calendar-actions-menu" class="dropdown-menu dropdown-menu-end" role="menu" aria-labelledby="calendar-actions" hidden>
             <button type="button" id="rename-calendar" class="dropdown-item" role="menuitem" hidden>Renommer</button>
-            <button type="button" id="add-user" class="dropdown-item" role="menuitem" hidden>Ajouter un utilisateur</button>
+            <button type="button" id="manage-sharing" class="dropdown-item" role="menuitem" hidden>Gérer le partage</button>
             <button type="button" id="export-ics" class="dropdown-item" role="menuitem" hidden>Exporter (.ics)</button>
             <button type="button" id="import-ics" class="dropdown-item" role="menuitem" hidden>Importer (.ics)</button>
             <div id="delete-calendar-separator" class="dropdown-separator" role="separator" hidden></div>
@@ -118,22 +118,38 @@
       </form>
     </dialog>
 
-    <dialog id="add-user-dialog" aria-labelledby="add-user-dialog-title">
-      <form id="add-user-form" novalidate>
-        <h2 id="add-user-dialog-title">Ajouter un utilisateur</h2>
+    <dialog id="share-dialog" aria-labelledby="share-dialog-title">
+      <div class="share-panel">
+        <h2 id="share-dialog-title">Partage de l'agenda</h2>
 
-        <div class="form-field">
-          <label for="user-name">Nom de l'utilisateur</label>
-          <input id="user-name" name="name" type="text" maxlength="100" autocomplete="off" required />
-        </div>
+        <form id="share-form" class="share-add" novalidate>
+          <div class="form-field share-add-name">
+            <label for="share-username">Ajouter une personne</label>
+            <input id="share-username" name="username" type="text" maxlength="100" autocomplete="off"
+              placeholder="Nom d'utilisateur" required />
+          </div>
+          <div class="form-field">
+            <label for="share-permission">Droit</label>
+            <select id="share-permission" name="permission">
+              <option value="editeur">Éditeur</option>
+              <option value="visiteur">Visiteur</option>
+            </select>
+          </div>
+          <button type="submit" id="share-submit">Ajouter</button>
+        </form>
+        <p class="share-help">Un éditeur peut ajouter et modifier les rendez-vous. Un visiteur peut seulement les consulter.</p>
 
-        <p id="add-user-form-message" role="alert" aria-live="polite"></p>
+        <p id="share-message" role="alert" aria-live="polite"></p>
+
+        <section aria-labelledby="share-members-title">
+          <h3 id="share-members-title">Personnes ayant accès</h3>
+          <ul id="share-members" class="share-members"></ul>
+        </section>
 
         <div class="dialog-actions">
-          <button type="button" id="add-user-cancel" class="button-secondary">Annuler</button>
-          <button type="submit" id="add-user-submit">Enregistrer</button>
+          <button type="button" id="share-close" class="button-secondary">Fermer</button>
         </div>
-      </form>
+      </div>
     </dialog>
 
     <script src="/assets/dropdown.js" defer></script>

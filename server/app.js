@@ -85,6 +85,10 @@ export function createApp({ database, secret }) {
       eventController.importIcs
     )
     .post("/calendars/:calendarId/addUser/:userName/:permission", authenticate, calendarController.addUser)
+    // Avant la route /:period, sinon « members » serait lu comme une période
+    .get("/calendars/:calendarId/members", authenticate, calendarController.listMembers)
+    .patch("/calendars/:calendarId/members/:userName", authenticate, calendarController.updateMember)
+    .delete("/calendars/:calendarId/members/:userName", authenticate, calendarController.removeMember)
     .post("/calendars", authenticate, calendarController.create)
     .patch("/calendars/:calendarId", authenticate, calendarController.rename)
     .delete("/calendars/:calendarId", authenticate, calendarController.delete)

@@ -160,4 +160,68 @@ export class CalendarDAO {
         const result = this.database.prepare("DELETE FROM calendar WHERE id = ?").run(calendarId);
         return result.changes > 0;
     }
+
+    /**
+     * Liste les membres du calendrier avec leur droit, le propriétaire en premier
+     * @param {number} calendarId Identifiant du calendrier
+     * @returns {{ username: string, permission: string }[]} Membres triés par nom
+     */
+    findMembers(calendarId) {
+        return this.database.prepare(`
+            SELECT user.username, permissionType.label AS permission
+            FROM calendarUser
+            JOIN user ON user.id = calendarUser.user_id
+            JOIN permissionType ON permissionType.id = calendarUser.permission_id
+            WHERE calendarUser.calendar_id = ?
+            ORDER BY permissionType.label = 'proprietaire' DESC, user.username COLLATE NOCASE
+        `).all(calendarId);
+    }
+
+    /**
+     * Renvoie un membre du calendrier avec son droit
+     * @param {number} calendarId Identifiant du calendrier
+     * @param {string} userId Identifiant de l'utilisateur
+     * @returns {{ username: string, permission: string } | undefined} Le membre, ou undefined s'il n'en fait pas partie
+     */
+    findMember(calendarId, userId) {
+        return this.database.prepare(`
+            SELECT user.username, permissionType.label AS permission
+            FROM calendarUser
+            JOIN user ON user.id = calendarUser.user_id
+            JOIN permissionType ON permissionType.id = calendarUser.permission_id
+            WHERE calendarUser.calendar_id = ? AND calendarUser.user_id = ?
+        `).get(calendarId, userId);
+    }
+
+    /**
+     * Change le droit d'un membre
+     * @param {number} calendarId Identifiant du calendrier
+     * @param {string} userId Identifiant du membre
+     * @param {string} permission Label du nouveau droit
+     * @returns {boolean} true si le membre a été trouvé et le droit existe
+     */
+    updateMemberPermission(calendarId, userId, permission) {
+        const result = this.database.prepare(`
+            UPDATE calendarUser
+            SET permission_id = (SELECT id FROM permissionType WHERE label = ?)
+            WHERE calendar_id = ? AND user_id = ?
+                AND EXISTS (SELECT 1 FROM permissionType WHERE label = ?)
+        `).run(permission, calendarId, userId, permission);
+
+        return result.changes > 0;
+    }
+
+    /**
+     * Retire un membre du calendrier
+     * @param {number} calendarId Identifiant du calendrier
+     * @param {string} userId Identifiant du membre
+     * @returns {boolean} true si le membre a été retiré
+     */
+    removeMember(calendarId, userId) {
+        const result = this.database.prepare(
+            "DELETE FROM calendarUser WHERE calendar_id = ? AND user_id = ?"
+        ).run(calendarId, userId);
+
+        return result.changes > 0;
+    }
 }

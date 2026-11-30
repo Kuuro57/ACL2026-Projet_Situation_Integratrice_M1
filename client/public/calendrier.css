@@ -443,6 +443,103 @@ textarea {
   font-size: 0.9rem;
 }
 
+/* Panneau de partage */
+#share-dialog {
+  width: min(100% - 32px, 560px);
+}
+
+.share-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.share-panel h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.share-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 140px auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.share-help {
+  margin: -6px 0 0;
+  color: #666666;
+  font-size: 0.85rem;
+}
+
+#share-message {
+  min-height: 1.2em;
+  margin: 0;
+  color: #a12626;
+  font-size: 0.9rem;
+}
+
+#share-message[data-type="success"] {
+  color: #1f6b35;
+}
+
+.share-members {
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.share-member,
+.share-empty {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+
+.share-member + .share-member,
+.share-member + .share-empty {
+  border-top: 1px solid var(--line-light);
+}
+
+.share-empty {
+  display: block;
+  color: #666666;
+  font-size: 0.9rem;
+}
+
+.share-member-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-member-owner {
+  grid-column: 2 / -1;
+  color: #666666;
+  font-size: 0.9rem;
+}
+
+.share-member select {
+  padding: 6px 8px;
+}
+
+.share-member-remove {
+  padding: 6px 10px;
+  font-weight: 400;
+}
+
+.share-member-remove:hover {
+  color: #ffffff;
+  background: #a12626;
+  border-color: #a12626;
+}
+
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -478,8 +575,18 @@ textarea {
     padding: 0;
   }
 
-  .form-row {
+  .form-row,
+  .share-add {
     grid-template-columns: 1fr;
+  }
+
+  .share-member {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .share-member select {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
 
   main {
