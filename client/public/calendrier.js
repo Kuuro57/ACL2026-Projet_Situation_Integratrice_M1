@@ -148,20 +148,57 @@ function renderHours() {
     return column;
 }
 
-// On garde seulement la partie du rdv qui tombe dans ce jour
-function renderEvent(event, dayStart, dayEnd) {
-    const start = new Date(event.start);
-    const end = new Date(start.getTime() + event.duration * 60 * 1000);
-    const from = Math.max(start, dayStart);
-    const to = Math.min(end, dayEnd);
+// Range les rdv du jour en pistes côte à côte pour qu'ils ne se recouvrent pas
+// Un groupe regroupe les rdv qui se chevauchent, même par chaîne, et partage la largeur de la colonne
+function layoutDay(events, dayStart, dayEnd) {
+    // On garde seulement la partie du rdv qui tombe dans ce jour
+    const items = events
+        .map(event => ({
+            event,
+            from: Math.max(new Date(event.start).getTime(), dayStart.getTime()),
+            to: Math.min(eventEnd(event).getTime(), dayEnd.getTime())
+        }))
+        .filter(item => item.to > item.from)
+        // Le plus long d'abord à début égal : il prend la piste de gauche
+        .sort((first, second) => first.from - second.from || second.to - first.to);
 
-    if (to <= from) {
-        return null;
+    let group = [];
+    let laneEnds = [];
+    let groupEnd = -Infinity;
+
+    const closeGroup = () => {
+        for (const item of group) item.lanes = laneEnds.length;
+        group = [];
+        laneEnds = [];
+    };
+
+    for (const item of items) {
+        if (item.from >= groupEnd) closeGroup();
+
+        // Un rdv qui commence quand un autre finit réutilise sa piste
+        let lane = laneEnds.findIndex(end => end <= item.from);
+        if (lane === -1) lane = laneEnds.length;
+
+        laneEnds[lane] = item.to;
+        item.lane = lane;
+        group.push(item);
+        groupEnd = Math.max(groupEnd, item.to);
     }
+    closeGroup();
+
+    return items;
+}
+
+// Bloc d'un rdv placé par layoutDay, l'heure affichée reste celle du rdv entier
+function renderEvent({ event, from, to, lane, lanes }, dayStart, dayEnd) {
+    const start = new Date(event.start);
+    const end = eventEnd(event);
 
     const block = createElement("article", "event");
     block.style.top = `${(from - dayStart) / (dayEnd - dayStart) * 100}%`;
     block.style.height = `${(to - from) / (dayEnd - dayStart) * 100}%`;
+    block.style.setProperty("--lane", lane);
+    block.style.setProperty("--lanes", lanes);
     block.title = event.description ? `${event.title}\n${event.description}` : event.title;
     block.append(
         createElement("strong", "event-title", event.title),
@@ -256,9 +293,8 @@ function renderTimeGrid(days, events) {
 
     days.forEach((day, index) => {
         const nextDay = addDays(day, 1);
-        for (const event of events) {
-            const block = renderEvent(event, day, nextDay);
-            if (block) columns[index].append(block);
+        for (const item of layoutDay(events, day, nextDay)) {
+            columns[index].append(renderEvent(item, day, nextDay));
         }
     });
 
