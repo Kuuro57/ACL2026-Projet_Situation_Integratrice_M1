@@ -1,0 +1,96 @@
+/* Menus déroulants partagés (voir dropdown.js) */
+
+.dropdown {
+  position: relative;
+  display: inline-block;
+}
+
+.dropdown-toggle::after {
+  margin-left: 6px;
+  content: "▾";
+}
+
+/* Le bouton « ⋯ » d'une carte n'a pas de flèche */
+.dropdown-toggle.dropdown-toggle-icon::after {
+  content: none;
+}
+
+.dropdown-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: #ffffff;
+  border: 1px solid #dedede;
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+}
+
+.dropdown-menu[hidden] {
+  display: none;
+}
+
+/* Menu ouvert vers la gauche, pour un bouton placé à droite */
+.dropdown-menu.dropdown-menu-end {
+  right: 0;
+  left: auto;
+}
+
+/* Les pages donnent un style plein aux boutons : on le remplace ici */
+.dropdown-menu .dropdown-item {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: block;
+  padding: 8px 12px;
+  color: #252525;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 400;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.dropdown-menu .dropdown-item[hidden] {
+  display: none;
+}
+
+.dropdown-menu .dropdown-item:hover,
+.dropdown-menu .dropdown-item:focus-visible {
+  background: #eeeeee;
+  outline: none;
+}
+
+.dropdown-menu .dropdown-item:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.dropdown-menu .dropdown-item-danger {
+  color: #a12626;
+}
+
+.dropdown-menu .dropdown-item-danger:hover,
+.dropdown-menu .dropdown-item-danger:focus-visible {
+  color: #ffffff;
+  background: #a12626;
+}
+
+/* Trait de séparation avant les actions dangereuses */
+.dropdown-separator {
+  height: 1px;
+  margin: 4px 0;
+  background: #dedede;
+}
+
+.dropdown-separator[hidden] {
+  display: none;
+}

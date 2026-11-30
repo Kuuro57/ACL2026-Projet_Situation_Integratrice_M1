@@ -210,6 +210,48 @@ body.page-menu {
   min-width: 0;
 }
 
+/* Le bouton « ⋯ » est posé dans le coin de la carte, au-dessus du lien */
+.calendar-item {
+  position: relative;
+}
+
+.calendar-item .calendar-button {
+  padding-right: 56px;
+}
+
+/* Plus précis que .dropdown (dropdown.css est chargé après ce fichier) */
+.calendar-item .calendar-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.calendar-actions-toggle {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: #666666;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.calendar-actions-toggle:hover,
+.calendar-actions-toggle:focus-visible,
+.calendar-actions.is-open .calendar-actions-toggle {
+  color: #252525;
+  background: #eeeeee;
+  border-color: #dedede;
+  outline: none;
+}
+
 .calendar-button {
   width: 100%;
   min-height: 88px;

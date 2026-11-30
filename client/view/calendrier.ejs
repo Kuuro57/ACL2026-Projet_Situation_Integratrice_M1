@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title><%= title %></title>
     <link rel="stylesheet" href="/assets/calendrier.css" />
+    <link rel="stylesheet" href="/assets/dropdown.css" />
   </head>
   <body>
     <main id="calendar" data-calendar-id="<%= calendarId %>">
@@ -12,10 +13,19 @@
 
       <div class="calendar-heading">
         <h1 id="calendar-name"></h1>
-        <button type="button" id="rename-calendar" class="button-secondary" hidden>Renommer</button>
-        <button type="button" id="add-user" class="button-secondary" hidden>ajouter un utilisateur</button>
-        <button type="button" id="export-ics" class="button-secondary" hidden>Exporter (.ics)</button>
-        <button type="button" id="import-ics" class="button-secondary" hidden>Importer (.ics)</button>
+        <!-- Les actions sur l'agenda : chaque élément est masqué si l'utilisateur n'a pas le droit -->
+        <div class="dropdown calendar-actions">
+          <button type="button" id="calendar-actions" class="button-secondary dropdown-toggle"
+            aria-haspopup="menu" aria-expanded="false" aria-controls="calendar-actions-menu" hidden>Actions</button>
+          <div id="calendar-actions-menu" class="dropdown-menu dropdown-menu-end" role="menu" aria-labelledby="calendar-actions" hidden>
+            <button type="button" id="rename-calendar" class="dropdown-item" role="menuitem" hidden>Renommer</button>
+            <button type="button" id="add-user" class="dropdown-item" role="menuitem" hidden>Ajouter un utilisateur</button>
+            <button type="button" id="export-ics" class="dropdown-item" role="menuitem" hidden>Exporter (.ics)</button>
+            <button type="button" id="import-ics" class="dropdown-item" role="menuitem" hidden>Importer (.ics)</button>
+            <div id="delete-calendar-separator" class="dropdown-separator" role="separator" hidden></div>
+            <button type="button" id="delete-calendar" class="dropdown-item dropdown-item-danger" role="menuitem" hidden>Supprimer l'agenda</button>
+          </div>
+        </div>
         <input type="file" id="import-ics-file" accept=".ics,text/calendar" hidden />
       </div>
 
@@ -126,6 +136,7 @@
       </form>
     </dialog>
 
+    <script src="/assets/dropdown.js" defer></script>
     <script src="/assets/calendrier.js" defer></script>
   </body>
 </html>

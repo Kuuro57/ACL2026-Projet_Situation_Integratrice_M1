@@ -32,7 +32,7 @@ function respondToError(error, res, fallbackMessage) {
  * @param {import("../services/userService.js").UserService} userService Service des utilisateurs
  * @returns {{ create: import("express").RequestHandler, list: import("express").RequestHandler,
  * get: import("express").RequestHandler, rename: import("express").RequestHandler,
- * addUser: import("express").RequestHandler }}
+ * addUser: import("express").RequestHandler, delete: import("express").RequestHandler }}
  * Les handlers des routes calendrier
  */
 export function createCalendarController(calendarService, userService) {
@@ -116,6 +116,21 @@ export function createCalendarController(calendarService, userService) {
                 return res.status(200).json(calendar);
             } catch (error) {
                 return respondToError(error, res, "Erreur lors de l'ajout d'un nouvel utilisateur.");
+            }
+        },
+
+        /**
+         * Supprime un calendrier dont l'utilisateur connecté est propriétaire
+         * @param {import("express").Request} req Requête
+         * @param {import("express").Response} res Réponse
+         * @returns {import("express").Response} 204 sans corps, ou erreur
+         */
+        delete(req, res) {
+            try {
+                calendarService.delete(res.locals.user?.id, req.params.calendarId);
+                return res.status(204).end();
+            } catch (error) {
+                return respondToError(error, res, "Erreur lors de la suppression du calendrier.");
             }
         }
     };

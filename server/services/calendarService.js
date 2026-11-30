@@ -306,4 +306,34 @@ export class CalendarService {
             return this.calendarRepository.addUser(id, newUserId, permission);
         }, true);
     }
+
+    /**
+     * Supprime un agenda, ses partages et les rendez-vous qui n'appartiennent qu'à lui
+     * @param {string} userId Identifiant de l'utilisateur connecté
+     * @param {string|number} calendarId Identifiant de l'agenda
+     * @returns {void}
+     * @throws {ApplicationError} AUTHENTICATION_REQUIRED si personne n'est connecté ou si le compte n'existe plus,
+     * INVALID_CALENDAR_INPUT si l'identifiant est invalide, CALENDAR_NOT_FOUND si l'agenda n'existe pas,
+     * CALENDAR_ACCESS_DENIED si l'utilisateur n'en est pas le propriétaire
+     */
+    delete(userId, calendarId) {
+        this.requireUser(userId);
+        const id = parseCalendarId(calendarId);
+
+        this.calendarRepository.transaction(() => {
+            this.requireExistingUser(userId);
+            const calendar = this.calendarRepository.findAccess(id, userId);
+            if (!calendar) {
+                throw new ApplicationError("CALENDAR_NOT_FOUND", "Calendrier introuvable.");
+            }
+            if (calendar.permission !== ownerPermission) {
+                throw new ApplicationError(
+                    "CALENDAR_ACCESS_DENIED",
+                    "Seul le propriétaire peut supprimer ce calendrier."
+                );
+            }
+
+            this.calendarRepository.delete(id);
+        }, true);
+    }
 }

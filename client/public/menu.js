@@ -32,15 +32,94 @@ function showSignedIn(user) {
   logoutButton.hidden = false;
 }
 
+function createMenuItem(tag, text, className = "dropdown-item") {
+  const element = document.createElement(tag);
+  element.className = className;
+  element.setAttribute("role", "menuitem");
+  element.textContent = text;
+  if (tag === "button") element.type = "button";
+  return element;
+}
+
+// Menu « ⋯ » d'une carte : export pour tous, suppression pour le propriétaire
+function createCalendarActions(calendar) {
+  const dropdown = document.createElement("div");
+  dropdown.className = "dropdown calendar-actions";
+
+  const menuId = `calendar-actions-${calendar.id}`;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "dropdown-toggle dropdown-toggle-icon calendar-actions-toggle";
+  toggle.textContent = "⋯";
+  toggle.setAttribute("aria-label", `Actions pour l’agenda ${calendar.name}`);
+  toggle.setAttribute("aria-haspopup", "menu");
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.setAttribute("aria-controls", menuId);
+
+  const menu = document.createElement("div");
+  menu.id = menuId;
+  menu.className = "dropdown-menu dropdown-menu-end";
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+
+  // Le serveur envoie le fichier en pièce jointe : le lien le télécharge sans quitter la page
+  const exportLink = createMenuItem("a", "Exporter (.ics)");
+  exportLink.href = `/calendars/${encodeURIComponent(calendar.id)}/ics`;
+  exportLink.download = `${calendar.name}.ics`;
+  menu.append(exportLink);
+
+  if (calendar.permission === ownerPermission) {
+    const separator = document.createElement("div");
+    separator.className = "dropdown-separator";
+    separator.setAttribute("role", "separator");
+    const deleteButton = createMenuItem("button", "Supprimer l’agenda", "dropdown-item dropdown-item-danger");
+    deleteButton.addEventListener("click", () => deleteCalendar(calendar, deleteButton));
+    menu.append(separator, deleteButton);
+  }
+
+  dropdown.append(toggle, menu);
+  return dropdown;
+}
+
 function createCalendarItem(calendar) {
   const item = document.createElement("li");
+  item.className = "calendar-item";
   const link = document.createElement("a");
   link.className = "calendar-button";
   link.textContent = calendar.name;
   link.dataset.calendarId = calendar.id;
   link.href = `/calendarview/${calendar.id}`;
-  item.append(link);
+  item.append(link, createCalendarActions(calendar));
   return item;
+}
+
+async function deleteCalendar(calendar, button) {
+  const confirmed = confirm(
+    `Supprimer l’agenda « ${calendar.name} » ?\n\n`
+    + "Ses rendez-vous et ses partages seront supprimés pour tout le monde. Cette action est irréversible."
+  );
+  if (!confirmed) return;
+
+  button.disabled = true;
+  errorMessage.textContent = "";
+  try {
+    const response = await fetch(`/calendars/${encodeURIComponent(calendar.id)}`, {
+      method: "DELETE",
+      headers: { Accept: "application/json" },
+    });
+
+    // 204 : pas de corps à lire
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || "L’agenda n’a pas pu être supprimé.");
+    }
+
+    // Si c'était son dernier agenda, l'utilisateur retrouve la question du premier agenda
+    await loadCalendars();
+  } catch (error) {
+    errorMessage.textContent = error.message || "Le serveur est inaccessible. Réessayez plus tard.";
+    button.disabled = false;
+  }
 }
 
 // Remplit la liste d'une zone, ou affiche son contenu de remplacement si elle est vide

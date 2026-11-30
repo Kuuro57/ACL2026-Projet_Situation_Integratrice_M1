@@ -139,4 +139,25 @@ export class CalendarDAO {
             SELECT ?, ?, id FROM permissionType WHERE label = ?
         `).run(calendarId, userId, permission);
     }
+
+    /**
+     * Supprime le calendrier et les rendez-vous qui n'appartiennent qu'à lui
+     * Un rendez-vous encore lié à un autre calendrier est gardé : seul son lien disparaît
+     * Les membres, les liens et l'historique sont supprimés par les clés étrangères (ON DELETE CASCADE)
+     * @param {number} calendarId Identifiant du calendrier
+     * @returns {boolean} true si le calendrier existait et a été supprimé
+     */
+    delete(calendarId) {
+        this.database.prepare(`
+            DELETE FROM event
+            WHERE id IN (SELECT event_id FROM calendar2Event WHERE calendar_id = ?)
+                AND NOT EXISTS (
+                    SELECT 1 FROM calendar2Event AS other
+                    WHERE other.event_id = event.id AND other.calendar_id <> ?
+                )
+        `).run(calendarId, calendarId);
+
+        const result = this.database.prepare("DELETE FROM calendar WHERE id = ?").run(calendarId);
+        return result.changes > 0;
+    }
 }

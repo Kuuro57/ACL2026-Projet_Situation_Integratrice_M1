@@ -75,7 +75,15 @@ async function fixture(t) {
         return database.prepare("SELECT name FROM calendar WHERE id = ?").get(calendarId)?.name;
     }
 
-    return { database, request, signUp, createCalendar, addMember, storedName };
+    // Un DELETE réussi renvoie 204 sans corps : on ne lit le JSON qu'en cas d'erreur
+    async function deleteCalendar(calendarId, cookie) {
+        const headers = cookie ? { Cookie: cookie } : {};
+        const response = await fetch(`${baseUrl}/calendars/${calendarId}`, { method: "DELETE", headers });
+        const data = response.status === 204 ? null : await response.json();
+        return { response, data };
+    }
+
+    return { database, request, signUp, createCalendar, addMember, storedName, deleteCalendar };
 }
 
 // Le propriétaire renomme son calendrier : le nom est nettoyé et enregistré en base
@@ -320,4 +328,80 @@ test("a username with special characters can be shared when encoded", async t =>
         method: "POST", cookie: owner.cookie
     });
     assert.equal(response.status, 404);
+});
+
+// Suppression : l'agenda, ses membres et ses rendez-vous propres disparaissent
+test("the owner can delete a calendar with its members and events", async t => {
+    const { database, request, signUp, createCalendar, addMember, deleteCalendar } = await fixture(t);
+    const owner = await signUp("owner");
+    const friend = await signUp("friend");
+    const calendar = await createCalendar(owner, "A supprimer");
+    const kept = await createCalendar(owner, "Garde");
+    addMember(calendar.id, friend.id, "editeur");
+    await request(`/calendars/${calendar.id}/events`, {
+        method: "POST", cookie: owner.cookie, body: { start: "2026-11-30T09:00:00Z", duration: 30, title: "RDV" }
+    });
+    await request(`/calendars/${kept.id}/events`, {
+        method: "POST", cookie: owner.cookie, body: { start: "2026-11-30T10:00:00Z", duration: 30, title: "Autre" }
+    });
+
+    const { response } = await deleteCalendar(calendar.id, owner.cookie);
+    assert.equal(response.status, 204);
+
+    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM calendar WHERE id = ?").get(calendar.id).count, 0);
+    assert.equal(memberCount(database, calendar.id), 0);
+    assert.deepEqual(database.prepare("SELECT title FROM event").all(), [{ title: "Autre" }]);
+
+    const ownerList = await request("/calendars", { cookie: owner.cookie });
+    assert.deepEqual(ownerList.data.map(item => item.name), ["Garde"]);
+    const friendList = await request("/calendars", { cookie: friend.cookie });
+    assert.deepEqual(friendList.data, []);
+    const again = await deleteCalendar(calendar.id, owner.cookie);
+    assert.equal(again.response.status, 404);
+});
+
+// Un rendez-vous lié aussi à un autre agenda ne doit pas disparaître de cet autre agenda
+test("deleting a calendar keeps events that are also linked to another calendar", async t => {
+    const { database, request, signUp, createCalendar, deleteCalendar } = await fixture(t);
+    const owner = await signUp("owner");
+    const calendar = await createCalendar(owner, "A supprimer");
+    const other = await createCalendar(owner, "Autre");
+    const { data: event } = await request(`/calendars/${calendar.id}/events`, {
+        method: "POST", cookie: owner.cookie, body: { start: "2026-11-30T09:00:00Z", duration: 30, title: "Commun" }
+    });
+    database.prepare("INSERT INTO calendar2Event (calendar_id, event_id) VALUES (?, ?)").run(other.id, event.id);
+
+    assert.equal((await deleteCalendar(calendar.id, owner.cookie)).response.status, 204);
+    assert.deepEqual(
+        database.prepare("SELECT calendar_id FROM calendar2Event WHERE event_id = ?").all(event.id),
+        [{ calendar_id: other.id }]
+    );
+});
+
+test("only the owner can delete a calendar", async t => {
+    const { database, signUp, createCalendar, addMember, deleteCalendar } = await fixture(t);
+    const owner = await signUp("owner");
+    const editor = await signUp("editor");
+    const visitor = await signUp("visitor");
+    const stranger = await signUp("stranger");
+    const calendar = await createCalendar(owner);
+    addMember(calendar.id, editor.id, "editeur");
+    addMember(calendar.id, visitor.id, "visiteur");
+
+    for (const user of [editor, visitor, stranger]) {
+        const { response, data } = await deleteCalendar(calendar.id, user.cookie);
+        assert.equal(response.status, 403);
+        assert.match(data.error, /propriétaire/);
+    }
+    assert.equal((await deleteCalendar(calendar.id)).response.status, 401);
+    assert.equal(memberCount(database, calendar.id), 3);
+});
+
+test("deleting rejects unknown calendars and malformed ids", async t => {
+    const { signUp, deleteCalendar } = await fixture(t);
+    const owner = await signUp("owner");
+
+    assert.equal((await deleteCalendar(999, owner.cookie)).response.status, 404);
+    assert.equal((await deleteCalendar("abc", owner.cookie)).response.status, 400);
+    assert.equal((await deleteCalendar("1abc", owner.cookie)).response.status, 400);
 });
