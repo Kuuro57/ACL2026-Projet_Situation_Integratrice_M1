@@ -334,6 +334,11 @@ button:hover {
   color: #ffffff;
 }
 
+.month-day.today .month-event {
+  color: var(--accent);
+}
+
+
 .month-day-number {
   align-self: flex-start;
   min-width: 26px;

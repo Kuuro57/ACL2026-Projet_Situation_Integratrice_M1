@@ -8,12 +8,18 @@ const firstCalendarInput = document.querySelector("#first-calendar-name");
 const firstCalendarMessage = document.querySelector("#first-calendar-message");
 const sharedCalendarList = document.querySelector("#shared-calendar-list");
 const sharedCalendarsEmpty = document.querySelector("#shared-calendars-empty");
+const searchInput = document.querySelector("#calendar-search-input");
+const ownedNoMatch = document.querySelector("#owned-calendars-no-match");
+const sharedNoMatch = document.querySelector("#shared-calendars-no-match");
 const message = document.querySelector("#menu-message");
 const errorMessage = document.querySelector("#menu-error");
 const logoutButton = document.querySelector("#logout-button");
 
 // Un agenda dont l'utilisateur est propriétaire va dans « Mes agendas », les autres dans « Agendas partagés »
 const ownerPermission = "proprietaire";
+
+// Dernière liste reçue du serveur, filtrée ensuite selon la recherche
+let calendars = [];
 
 function showSignedOut() {
   signedInPanel.hidden = true;
@@ -122,31 +128,48 @@ async function deleteCalendar(calendar, button) {
   }
 }
 
-// Remplit la liste d'une zone, ou affiche son contenu de remplacement si elle est vide
-function renderCalendarSection(list, emptyMessage, calendars) {
-  list.replaceChildren(...calendars.map(createCalendarItem));
-  list.hidden = calendars.length === 0;
-  emptyMessage.hidden = calendars.length > 0;
+// Sans accents ni majuscules
+function normalize(text) {
+  return text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase("fr");
+}
+
+// Remplit la liste d'une zone. Si elle est vide, affiche son contenu de remplacement,
+// ou le message « aucun résultat » pendant une recherche
+function renderCalendarSection(list, emptyMessage, noMatchMessage, items, searching) {
+  list.replaceChildren(...items.map(createCalendarItem));
+  list.hidden = items.length === 0;
+  emptyMessage.hidden = items.length > 0 || searching;
+  noMatchMessage.hidden = items.length > 0 || !searching;
+}
+
+// Affiche les agendas dont le nom contient le texte recherché
+function renderCalendars() {
+  const search = normalize(searchInput.value.trim());
+  const matching = calendars.filter((calendar) => normalize(calendar.name).includes(search));
+
+  // Le serveur trie déjà par nom et filter garde cet ordre
+  const ownedCalendars = matching.filter((calendar) => calendar.permission === ownerPermission);
+  const sharedCalendars = matching.filter((calendar) => calendar.permission !== ownerPermission);
+  const searching = search !== "";
+
+  // Sans agenda à lui, l'utilisateur est invité à nommer son premier agenda
+  renderCalendarSection(ownedCalendarList, firstCalendarForm, ownedNoMatch, ownedCalendars, searching);
+  renderCalendarSection(sharedCalendarList, sharedCalendarsEmpty, sharedNoMatch, sharedCalendars, searching);
 }
 
 async function loadCalendars() {
   const response = await fetch("/calendars", {
     headers: { Accept: "application/json" },
   });
-  const calendars = await response.json();
+  const data = await response.json();
 
   if (!response.ok) {
-    throw new Error(calendars.error || "Impossible de charger les agendas.");
+    throw new Error(data.error || "Impossible de charger les agendas.");
   }
 
-  // Le serveur trie déjà par nom et filter garde cet ordre
-  const ownedCalendars = calendars.filter((calendar) => calendar.permission === ownerPermission);
-  const sharedCalendars = calendars.filter((calendar) => calendar.permission !== ownerPermission);
-
+  calendars = data;
   message.textContent = "";
-  // Sans agenda à lui, l'utilisateur est invité à nommer son premier agenda
-  renderCalendarSection(ownedCalendarList, firstCalendarForm, ownedCalendars);
-  renderCalendarSection(sharedCalendarList, sharedCalendarsEmpty, sharedCalendars);
+  renderCalendars();
 }
 
 async function initializeMenu() {
@@ -206,6 +229,9 @@ firstCalendarForm.addEventListener("submit", async (event) => {
     submitButton.disabled = false;
   }
 });
+
+// La croix du champ et Échap le vident aussi en déclenchant « input »
+searchInput.addEventListener("input", renderCalendars);
 
 logoutButton.addEventListener("click", async () => {
   logoutButton.disabled = true;

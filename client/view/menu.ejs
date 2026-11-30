@@ -34,6 +34,11 @@
       <section id="signed-in-panel" hidden>
         <p id="menu-message" role="status" aria-live="polite"></p>
 
+        <div class="calendar-search">
+          <label for="calendar-search-input">Rechercher un agenda</label>
+          <input id="calendar-search-input" type="search" placeholder="Rechercher un agenda" autocomplete="off" />
+        </div>
+
         <section class="calendar-section" aria-labelledby="owned-calendars-title">
           <h2 id="owned-calendars-title">Mes agendas</h2>
           <form id="first-calendar-form" class="first-calendar-form" novalidate hidden>
@@ -52,12 +57,14 @@
             </div>
             <p id="first-calendar-message" class="menu-error" role="alert" aria-live="polite"></p>
           </form>
+          <p id="owned-calendars-no-match" class="section-empty" hidden>Aucun de vos agendas ne correspond à cette recherche.</p>
           <ul id="owned-calendar-list" class="calendar-list"></ul>
         </section>
 
         <section class="calendar-section" aria-labelledby="shared-calendars-title">
           <h2 id="shared-calendars-title">Agendas partagés</h2>
           <p id="shared-calendars-empty" class="section-empty" hidden>Aucun agenda n’a été partagé avec vous.</p>
+          <p id="shared-calendars-no-match" class="section-empty" hidden>Aucun agenda partagé ne correspond à cette recherche.</p>
           <ul id="shared-calendar-list" class="calendar-list"></ul>
         </section>
       </section>
