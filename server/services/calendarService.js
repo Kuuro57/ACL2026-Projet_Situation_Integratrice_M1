@@ -336,4 +336,106 @@ export class CalendarService {
             this.calendarRepository.delete(id);
         }, true);
     }
+
+    /**
+     * Vérifie que l'utilisateur connecté est le propriétaire de l'agenda
+     * À appeler dans une transaction
+     * @param {string} userId Identifiant de l'utilisateur connecté
+     * @param {number} calendarId Identifiant de l'agenda
+     * @param {string} deniedMessage Message renvoyé si l'utilisateur n'est pas propriétaire
+     * @returns {void}
+     * @throws {ApplicationError} AUTHENTICATION_REQUIRED, CALENDAR_NOT_FOUND ou CALENDAR_ACCESS_DENIED
+     */
+    requireOwner(userId, calendarId, deniedMessage) {
+        this.requireExistingUser(userId);
+        const calendar = this.calendarRepository.findAccess(calendarId, userId);
+        if (!calendar) {
+            throw new ApplicationError("CALENDAR_NOT_FOUND", "Calendrier introuvable.");
+        }
+        if (calendar.permission !== ownerPermission) {
+            throw new ApplicationError("CALENDAR_ACCESS_DENIED", deniedMessage);
+        }
+    }
+
+    /**
+     * Renvoie le membre à modifier, en refusant le propriétaire : il ne peut ni changer de droit ni être retiré
+     * À appeler dans une transaction, après requireOwner
+     * @param {number} calendarId Identifiant de l'agenda
+     * @param {?string} memberId Identifiant du membre (null si le nom d'utilisateur est inconnu)
+     * @returns {{ username: string, permission: string }} Le membre trouvé
+     * @throws {ApplicationError} USER_NOT_FOUND si l'utilisateur n'est pas membre,
+     * INVALID_CALENDAR_INPUT s'il s'agit du propriétaire
+     */
+    requireSharedMember(calendarId, memberId) {
+        const member = memberId ? this.calendarRepository.findMember(calendarId, memberId) : null;
+        if (!member) {
+            throw new ApplicationError("USER_NOT_FOUND", "Cet utilisateur n'a pas accès à ce calendrier.");
+        }
+        if (member.permission === ownerPermission) {
+            throw invalidInput("Le droit du propriétaire ne peut pas être modifié.");
+        }
+        return member;
+    }
+
+    /**
+     * Liste les personnes qui ont accès à l'agenda (réservé au propriétaire)
+     * @param {string} userId Identifiant de l'utilisateur connecté
+     * @param {string|number} calendarId Identifiant de l'agenda
+     * @returns {{ username: string, permission: string }[]} Membres, le propriétaire en premier
+     * @throws {ApplicationError} AUTHENTICATION_REQUIRED, INVALID_CALENDAR_INPUT, CALENDAR_NOT_FOUND,
+     * CALENDAR_ACCESS_DENIED si l'utilisateur n'est pas propriétaire
+     */
+    listMembers(userId, calendarId) {
+        this.requireUser(userId);
+        const id = parseCalendarId(calendarId);
+
+        return this.calendarRepository.transaction(() => {
+            this.requireOwner(userId, id, "Seul le propriétaire peut gérer le partage de ce calendrier.");
+            return this.calendarRepository.findMembers(id);
+        });
+    }
+
+    /**
+     * Change le droit d'un membre (editeur ou visiteur)
+     * @param {string} userId Identifiant de l'utilisateur connecté (propriétaire)
+     * @param {string|number} calendarId Identifiant de l'agenda
+     * @param {?string} memberId Identifiant du membre (null si le nom d'utilisateur est inconnu)
+     * @param {*} permission Nouveau droit
+     * @returns {{ username: string, permission: string }} Le membre avec son nouveau droit
+     * @throws {ApplicationError} AUTHENTICATION_REQUIRED, INVALID_CALENDAR_INPUT si l'id ou le droit est invalide
+     * ou si le membre est le propriétaire, CALENDAR_NOT_FOUND, CALENDAR_ACCESS_DENIED, USER_NOT_FOUND
+     */
+    updateMember(userId, calendarId, memberId, permission) {
+        this.requireUser(userId);
+        const id = parseCalendarId(calendarId);
+        if (!sharePermissions.has(permission)) {
+            throw invalidInput("La permission doit être editeur ou visiteur.");
+        }
+
+        return this.calendarRepository.transaction(() => {
+            this.requireOwner(userId, id, "Seul le propriétaire peut gérer le partage de ce calendrier.");
+            this.requireSharedMember(id, memberId);
+            return this.calendarRepository.updateMemberPermission(id, memberId, permission);
+        }, true);
+    }
+
+    /**
+     * Retire l'accès d'un membre à l'agenda
+     * @param {string} userId Identifiant de l'utilisateur connecté (propriétaire)
+     * @param {string|number} calendarId Identifiant de l'agenda
+     * @param {?string} memberId Identifiant du membre (null si le nom d'utilisateur est inconnu)
+     * @returns {void}
+     * @throws {ApplicationError} AUTHENTICATION_REQUIRED, INVALID_CALENDAR_INPUT si l'id est invalide
+     * ou si le membre est le propriétaire, CALENDAR_NOT_FOUND, CALENDAR_ACCESS_DENIED, USER_NOT_FOUND
+     */
+    removeMember(userId, calendarId, memberId) {
+        this.requireUser(userId);
+        const id = parseCalendarId(calendarId);
+
+        this.calendarRepository.transaction(() => {
+            this.requireOwner(userId, id, "Seul le propriétaire peut gérer le partage de ce calendrier.");
+            this.requireSharedMember(id, memberId);
+            this.calendarRepository.removeMember(id, memberId);
+        }, true);
+    }
 }

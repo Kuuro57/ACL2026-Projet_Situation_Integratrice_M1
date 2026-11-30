@@ -83,7 +83,17 @@ async function fixture(t) {
         return { response, data };
     }
 
-    return { database, request, signUp, createCalendar, addMember, storedName, deleteCalendar };
+    // Comme deleteCalendar : un retrait réussi renvoie 204 sans corps
+    async function removeMember(calendarId, username, cookie) {
+        const headers = cookie ? { Cookie: cookie } : {};
+        const response = await fetch(`${baseUrl}/calendars/${calendarId}/members/${encodeURIComponent(username)}`, {
+            method: "DELETE", headers
+        });
+        const data = response.status === 204 ? null : await response.json();
+        return { response, data };
+    }
+
+    return { database, request, signUp, createCalendar, addMember, storedName, deleteCalendar, removeMember };
 }
 
 // Le propriétaire renomme son calendrier : le nom est nettoyé et enregistré en base
@@ -405,3 +415,133 @@ test("deleting rejects unknown calendars and malformed ids", async t => {
     assert.equal((await deleteCalendar("abc", owner.cookie)).response.status, 400);
     assert.equal((await deleteCalendar("1abc", owner.cookie)).response.status, 400);
 });
+
+// Panneau de partage : le propriétaire voit les membres, change leur droit et peut les retirer
+test("the owner lists members, owner first then by name", async t => {
+    const { request, signUp, createCalendar, addMember } = await fixture(t);
+    const owner = await signUp("owner");
+    const zoe = await signUp("zoe");
+    const alice = await signUp("Alice");
+    const calendar = await createCalendar(owner);
+    addMember(calendar.id, zoe.id, "visiteur");
+    addMember(calendar.id, alice.id, "editeur");
+
+    const { response, data } = await request(`/calendars/${calendar.id}/members`, { cookie: owner.cookie });
+    assert.equal(response.status, 200);
+    assert.deepEqual(data, [
+        { username: "owner", permission: "proprietaire" },
+        { username: "Alice", permission: "editeur" },
+        { username: "zoe", permission: "visiteur" }
+    ]);
+});
+
+test("the owner can change a member's permission and the member's access follows", async t => {
+    const { request, signUp, createCalendar, addMember } = await fixture(t);
+    const owner = await signUp("owner");
+    const friend = await signUp("friend");
+    const calendar = await createCalendar(owner);
+    addMember(calendar.id, friend.id, "editeur");
+
+    const { response, data } = await request(`/calendars/${calendar.id}/members/friend`, {
+        method: "PATCH", body: { permission: "visiteur" }, cookie: owner.cookie
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(data, { username: "friend", permission: "visiteur" });
+
+    // En visiteur, il ne peut plus ajouter de rendez-vous
+    const created = await request(`/calendars/${calendar.id}/events`, {
+        method: "POST", cookie: friend.cookie, body: { start: "2026-12-01T09:00:00Z", duration: 30, title: "RDV" }
+    });
+    assert.equal(created.response.status, 403);
+});
+
+test("the owner can remove a member, who then loses access", async t => {
+    const { request, signUp, createCalendar, addMember, removeMember } = await fixture(t);
+    const owner = await signUp("owner");
+    const friend = await signUp("friend");
+    const calendar = await createCalendar(owner);
+    addMember(calendar.id, friend.id, "editeur");
+
+    const { response } = await removeMember(calendar.id, "friend", owner.cookie);
+    assert.equal(response.status, 204);
+
+    const members = await request(`/calendars/${calendar.id}/members`, { cookie: owner.cookie });
+    assert.deepEqual(members.data, [{ username: "owner", permission: "proprietaire" }]);
+    const friendList = await request("/calendars", { cookie: friend.cookie });
+    assert.deepEqual(friendList.data, []);
+    const week = await request(`/calendars/${calendar.id}/week`, { cookie: friend.cookie });
+    assert.equal(week.response.status, 403);
+
+    // On peut le rajouter ensuite
+    const again = await request(`/calendars/${calendar.id}/addUser/friend/visiteur`, { method: "POST", cookie: owner.cookie });
+    assert.equal(again.response.status, 200);
+});
+
+test("the owner's own access cannot be changed or removed", async t => {
+    const { request, signUp, createCalendar, removeMember } = await fixture(t);
+    const owner = await signUp("owner");
+    const calendar = await createCalendar(owner);
+
+    const patched = await request(`/calendars/${calendar.id}/members/owner`, {
+        method: "PATCH", body: { permission: "visiteur" }, cookie: owner.cookie
+    });
+    assert.equal(patched.response.status, 400);
+    const removed = await removeMember(calendar.id, "owner", owner.cookie);
+    assert.equal(removed.response.status, 400);
+
+    const members = await request(`/calendars/${calendar.id}/members`, { cookie: owner.cookie });
+    assert.deepEqual(members.data, [{ username: "owner", permission: "proprietaire" }]);
+});
+
+test("only the owner can list, change or remove members", async t => {
+    const { request, signUp, createCalendar, addMember, removeMember } = await fixture(t);
+    const owner = await signUp("owner");
+    const editor = await signUp("editor");
+    const visitor = await signUp("visitor");
+    const stranger = await signUp("stranger");
+    const calendar = await createCalendar(owner);
+    addMember(calendar.id, editor.id, "editeur");
+    addMember(calendar.id, visitor.id, "visiteur");
+
+    for (const user of [editor, visitor, stranger]) {
+        const list = await request(`/calendars/${calendar.id}/members`, { cookie: user.cookie });
+        assert.equal(list.response.status, 403);
+        const patched = await request(`/calendars/${calendar.id}/members/visitor`, {
+            method: "PATCH", body: { permission: "editeur" }, cookie: user.cookie
+        });
+        assert.equal(patched.response.status, 403);
+        const removed = await removeMember(calendar.id, "visitor", user.cookie);
+        assert.equal(removed.response.status, 403);
+    }
+    const anonymous = await request(`/calendars/${calendar.id}/members`);
+    assert.equal(anonymous.response.status, 401);
+
+    const members = await request(`/calendars/${calendar.id}/members`, { cookie: owner.cookie });
+    assert.deepEqual(members.data.map(member => member.permission), ["proprietaire", "editeur", "visiteur"]);
+});
+
+test("member changes reject unknown users, non-members, bad permissions and bad calendars", async t => {
+    const { request, signUp, createCalendar, addMember, removeMember } = await fixture(t);
+    const owner = await signUp("owner");
+    const friend = await signUp("friend");
+    await signUp("outsider");
+    const calendar = await createCalendar(owner);
+    addMember(calendar.id, friend.id, "editeur");
+
+    for (const username of ["ghost", "outsider"]) {
+        const patched = await request(`/calendars/${calendar.id}/members/${username}`, {
+            method: "PATCH", body: { permission: "visiteur" }, cookie: owner.cookie
+        });
+        assert.equal(patched.response.status, 404, `PATCH ${username}`);
+        assert.equal((await removeMember(calendar.id, username, owner.cookie)).response.status, 404, `DELETE ${username}`);
+    }
+    for (const permission of ["proprietaire", "admin", undefined]) {
+        const { response } = await request(`/calendars/${calendar.id}/members/friend`, {
+            method: "PATCH", body: { permission }, cookie: owner.cookie
+        });
+        assert.equal(response.status, 400, `permission ${permission}`);
+    }
+    assert.equal((await request("/calendars/999/members", { cookie: owner.cookie })).response.status, 404);
+    assert.equal((await request("/calendars/abc/members", { cookie: owner.cookie })).response.status, 400);
+});
+

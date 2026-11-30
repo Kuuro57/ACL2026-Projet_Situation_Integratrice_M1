@@ -32,7 +32,9 @@ function respondToError(error, res, fallbackMessage) {
  * @param {import("../services/userService.js").UserService} userService Service des utilisateurs
  * @returns {{ create: import("express").RequestHandler, list: import("express").RequestHandler,
  * get: import("express").RequestHandler, rename: import("express").RequestHandler,
- * addUser: import("express").RequestHandler, delete: import("express").RequestHandler }}
+ * addUser: import("express").RequestHandler, delete: import("express").RequestHandler,
+ * listMembers: import("express").RequestHandler, updateMember: import("express").RequestHandler,
+ * removeMember: import("express").RequestHandler }}
  * Les handlers des routes calendrier
  */
 export function createCalendarController(calendarService, userService) {
@@ -131,6 +133,54 @@ export function createCalendarController(calendarService, userService) {
                 return res.status(204).end();
             } catch (error) {
                 return respondToError(error, res, "Erreur lors de la suppression du calendrier.");
+            }
+        },
+
+        /**
+         * Liste les membres d'un calendrier dont l'utilisateur connecté est propriétaire
+         * @param {import("express").Request} req Requête
+         * @param {import("express").Response} res Réponse
+         * @returns {import("express").Response} Membres (200) ou erreur
+         */
+        listMembers(req, res) {
+            try {
+                return res.status(200).json(calendarService.listMembers(res.locals.user?.id, req.params.calendarId));
+            } catch (error) {
+                return respondToError(error, res, "Erreur lors de la récupération des membres.");
+            }
+        },
+
+        /**
+         * Change le droit d'un membre : le corps contient { "permission": "editeur" | "visiteur" }
+         * @param {import("express").Request} req Requête
+         * @param {import("express").Response} res Réponse
+         * @returns {import("express").Response} Membre modifié (200) ou erreur
+         */
+        updateMember(req, res) {
+            try {
+                const member = userService.findByUsername(req.params.userName);
+                const updated = calendarService.updateMember(
+                    res.locals.user?.id, req.params.calendarId, member?.id ?? null, req.body?.permission
+                );
+                return res.status(200).json(updated);
+            } catch (error) {
+                return respondToError(error, res, "Erreur lors de la modification du droit.");
+            }
+        },
+
+        /**
+         * Retire un membre du calendrier
+         * @param {import("express").Request} req Requête
+         * @param {import("express").Response} res Réponse
+         * @returns {import("express").Response} 204 sans corps, ou erreur
+         */
+        removeMember(req, res) {
+            try {
+                const member = userService.findByUsername(req.params.userName);
+                calendarService.removeMember(res.locals.user?.id, req.params.calendarId, member?.id ?? null);
+                return res.status(204).end();
+            } catch (error) {
+                return respondToError(error, res, "Erreur lors du retrait du membre.");
             }
         }
     };

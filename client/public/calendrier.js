@@ -22,11 +22,12 @@ const renameDialog = document.querySelector("#rename-dialog");
 const renameForm = document.querySelector("#rename-form");
 const renameFormMessage = document.querySelector("#rename-form-message");
 const renameSubmitButton = document.querySelector("#rename-submit");
-const addUserButton = document.querySelector("#add-user");
-const addUserDialog = document.querySelector("#add-user-dialog");
-const addUserForm = document.querySelector("#add-user-form");
-const addUserFormMessage = document.querySelector("#add-user-form-message");
-const addUserSubmitButton = document.querySelector("#add-user-submit");
+const manageSharingButton = document.querySelector("#manage-sharing");
+const shareDialog = document.querySelector("#share-dialog");
+const shareForm = document.querySelector("#share-form");
+const shareMessage = document.querySelector("#share-message");
+const shareSubmitButton = document.querySelector("#share-submit");
+const shareMembersList = document.querySelector("#share-members");
 const exportButton = document.querySelector("#export-ics");
 const importButton = document.querySelector("#import-ics");
 const importFileInput = document.querySelector("#import-ics-file");
@@ -429,8 +430,9 @@ function setCanRename(value) {
     renameButton.hidden = !value;
 }
 
-function setCanAddUser(value){
-    addUserButton.hidden = !value;
+// Seul le propriétaire gère le partage
+function setCanManageSharing(value) {
+    manageSharingButton.hidden = !value;
 }
 
 function setCanDelete(value) {
@@ -443,7 +445,7 @@ function showCalendar(calendar) {
     calendarNameLabel.textContent = calendar.name;
     document.title = calendar.name;
     setCanRename(calendar.permission === ownerPermission);
-    setCanAddUser(calendar.permission === ownerPermission)
+    setCanManageSharing(calendar.permission === ownerPermission);
     setCanDelete(calendar.permission === ownerPermission);
 }
 
@@ -464,7 +466,7 @@ async function loadPeriod() {
             setCanWrite(false);
             setCanExport(false);
             setCanRename(false);
-            setCanAddUser(false)
+            setCanManageSharing(false);
             setCanDelete(false);
             render(start, []);
             showMessage(errorMessages[failed.response.status] || failed.data.error || "Impossible de charger le calendrier");
@@ -481,7 +483,7 @@ async function loadPeriod() {
         setCanWrite(false);
         setCanExport(false);
         setCanRename(false);
-        setCanAddUser(false)
+        setCanManageSharing(false);
         setCanDelete(false);
         render(start, []);
         showMessage("Le serveur est inaccessible, réessayez plus tard");
@@ -685,46 +687,168 @@ async function submitRename(submit) {
     }
 }
 
-function openUserAdditionDialog() {
-    addUserForm.reset();
-    addUserFormMessage.textContent = "";
-    const field = addUserForm.elements.name;
-    field.value = "";
+const permissionLabels = {
+    proprietaire: "Propriétaire",
+    editeur: "Éditeur",
+    visiteur: "Visiteur"
+};
 
-    addUserDialog.showModal();
-    field.focus();
-    field.select();
+function membersUrl(username = "") {
+    const base = `/calendars/${encodeURIComponent(calendarId)}/members`;
+    return username ? `${base}/${encodeURIComponent(username)}` : base;
 }
 
-async function submitUserAddition(submit) {
-    submit.preventDefault();
-    const name = new FormData(addUserForm).get("name").trim();
-    addUserFormMessage.textContent = "";
+function showShareMessage(text, isError = true) {
+    shareMessage.textContent = text;
+    shareMessage.dataset.type = isError ? "error" : "success";
+}
 
-    if (!name) {
-        addUserFormMessage.textContent = "indiquez le nom d'un utilisateur";
+// Une ligne par membre : le propriétaire est affiché sans contrôle, les autres ont un choix de droit et « Retirer »
+function renderMember(member) {
+    const item = createElement("li", "share-member");
+    const name = createElement("span", "share-member-name", member.username);
+    item.append(name);
+
+    if (member.permission === ownerPermission) {
+        item.append(createElement("span", "share-member-owner", permissionLabels.proprietaire));
+        return item;
+    }
+
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", `Droit de ${member.username}`);
+    for (const permission of ["editeur", "visiteur"]) {
+        const option = new Option(permissionLabels[permission], permission, false, permission === member.permission);
+        select.append(option);
+    }
+    select.addEventListener("change", () => updateMember(member, select));
+
+    const remove = createElement("button", "button-secondary share-member-remove", "Retirer");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Retirer ${member.username}`);
+    remove.addEventListener("click", () => removeMember(member, remove));
+
+    item.append(select, remove);
+    return item;
+}
+
+async function loadMembers() {
+    const response = await fetch(membersUrl(), { headers: { "Accept": "application/json" } });
+    const data = await response.json();
+    if (!response.ok) {
+        throw new Error(data.error || "Impossible de charger les membres");
+    }
+
+    shareMembersList.replaceChildren(...data.map(renderMember));
+    // Le propriétaire est toujours dans la liste : un seul membre veut dire « pas encore partagé »
+    if (data.length <= 1) {
+        shareMembersList.append(createElement("li", "share-empty", "L'agenda n'est partagé avec personne."));
+    }
+}
+
+async function openShareDialog() {
+    shareForm.reset();
+    showShareMessage("");
+    shareMembersList.replaceChildren();
+    shareDialog.showModal();
+    shareForm.elements.username.focus();
+
+    try {
+        await loadMembers();
+    } catch (error) {
+        console.error(error);
+        showShareMessage(error.message || "Le serveur est inaccessible, réessayez plus tard");
+    }
+}
+
+async function submitShare(submit) {
+    submit.preventDefault();
+    const form = new FormData(shareForm);
+    const username = form.get("username").trim();
+    const permission = form.get("permission");
+    showShareMessage("");
+
+    if (!username) {
+        showShareMessage("Indiquez le nom d'un utilisateur");
         return;
     }
 
-    addUserSubmitButton.disabled = true;
+    shareSubmitButton.disabled = true;
     try {
-        const response = await fetch(`/calendars/${encodeURIComponent(calendarId)}/addUser/${encodeURIComponent(name)}/editeur`, {
-            method: "POST",
+        const url = `/calendars/${encodeURIComponent(calendarId)}/addUser/${encodeURIComponent(username)}/${permission}`;
+        const response = await fetch(url, { method: "POST", headers: { "Accept": "application/json" } });
+        const data = await response.json();
+
+        if (!response.ok) {
+            showShareMessage(data.error || "La personne n'a pas pu être ajoutée");
+            return;
+        }
+
+        shareForm.elements.username.value = "";
+        await loadMembers();
+        showShareMessage(`${username} a été ajouté en ${permissionLabels[permission].toLowerCase()}.`, false);
+    } catch (error) {
+        console.error(error);
+        showShareMessage(error.message || "Le serveur est inaccessible, réessayez plus tard");
+    } finally {
+        shareSubmitButton.disabled = false;
+    }
+}
+
+async function updateMember(member, select) {
+    const permission = select.value;
+    showShareMessage("");
+    select.disabled = true;
+    try {
+        const response = await fetch(membersUrl(member.username), {
+            method: "PATCH",
             headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({ permission })
         });
         const data = await response.json();
 
         if (!response.ok) {
-            addUserFormMessage.textContent = data.error || "La personne n'a pas pu être ajoutée";
+            // On remet l'ancien droit, puisque le changement n'a pas été enregistré
+            select.value = member.permission;
+            showShareMessage(data.error || "Le droit n'a pas pu être modifié");
             return;
         }
 
-        addUserDialog.close();
+        member.permission = data.permission;
+        showShareMessage(`${member.username} est maintenant ${permissionLabels[data.permission].toLowerCase()}.`, false);
     } catch (error) {
         console.error(error);
-        addUserFormMessage.textContent = "Le serveur est inaccessible, réessayez plus tard";
+        select.value = member.permission;
+        showShareMessage("Le serveur est inaccessible, réessayez plus tard");
     } finally {
-        addUserSubmitButton.disabled = false;
+        select.disabled = false;
+    }
+}
+
+async function removeMember(member, button) {
+    if (!confirm(`Retirer l'accès de ${member.username} à cet agenda ?`)) return;
+
+    showShareMessage("");
+    button.disabled = true;
+    try {
+        const response = await fetch(membersUrl(member.username), {
+            method: "DELETE",
+            headers: { "Accept": "application/json" }
+        });
+
+        // 204 : pas de corps à lire
+        if (!response.ok) {
+            const data = await response.json();
+            showShareMessage(data.error || "La personne n'a pas pu être retirée");
+            button.disabled = false;
+            return;
+        }
+
+        await loadMembers();
+        showShareMessage(`${member.username} n'a plus accès à l'agenda.`, false);
+    } catch (error) {
+        console.error(error);
+        showShareMessage("Le serveur est inaccessible, réessayez plus tard");
+        button.disabled = false;
     }
 }
 
@@ -850,9 +974,9 @@ importFileInput.addEventListener("change", importIcs);
 
 deleteCalendarButton.addEventListener("click", deleteCalendar);
 
-addUserButton.addEventListener("click", openUserAdditionDialog);
-addUserForm.addEventListener("submit", submitUserAddition);
-document.querySelector("#add-user-cancel").addEventListener("click", () => addUserDialog.close());
+manageSharingButton.addEventListener("click", openShareDialog);
+shareForm.addEventListener("submit", submitShare);
+document.querySelector("#share-close").addEventListener("click", () => shareDialog.close());
 
 document.querySelector("#previous-period").addEventListener("click", () => move(-1));
 document.querySelector("#next-period").addEventListener("click", () => move(1));

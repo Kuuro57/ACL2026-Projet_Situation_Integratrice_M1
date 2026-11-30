@@ -44,6 +44,9 @@ Ces routes utilisent aussi le cookie `accessToken`.
 | --- | --- | --- |
 | `POST` | `/calendars` | `201` avec le calendrier créé. |
 | `GET` | `/calendars/:calendarId/:period` | `200` avec la période demandée (`day`, `week` ou `month`) et ses rendez-vous. |
+| `GET` | `/calendars/:calendarId/members` | `200` avec la liste des membres `{ username, permission }`, le propriétaire en premier (propriétaire uniquement). |
+| `PATCH` | `/calendars/:calendarId/members/:userName` | `200` avec le membre après changement de droit ; corps `{ "permission": "editeur" }` ou `"visiteur"` (propriétaire uniquement). |
+| `DELETE` | `/calendars/:calendarId/members/:userName` | `204` sans corps : le membre perd l'accès à l'agenda (propriétaire uniquement). |
 | `DELETE` | `/calendars/:calendarId` | `204` sans corps : l'agenda, ses partages et ses rendez-vous sont supprimés (propriétaire uniquement). |
 | `GET` | `/calendars/:calendarId/ics` | `200` avec tous les rendez-vous de l'agenda en fichier iCalendar (`text/calendar`). |
 | `POST` | `/calendars/:calendarId/ics` | `200` avec `{ imported, duplicates, skipped }` après l'import d'un fichier `.ics`. |
@@ -81,6 +84,10 @@ Exemple : `GET /calendars/1/week?date=2026-10-14` renvoie
 ```
 
 Avec la même date, `day` renvoie `2026-10-13T22:00:00.000Z` → `2026-10-14T22:00:00.000Z` et `month` renvoie `2026-09-30T22:00:00.000Z` → `2026-10-31T23:00:00.000Z` (le passage à l'heure d'hiver le 25 octobre décale la fin d'une heure en UTC).
+
+#### Gestion des membres
+
+Les routes `/calendars/:calendarId/members` sont réservées au `proprietaire` (`403` pour les autres membres et les non-membres). Le droit du propriétaire ne peut être ni changé ni retiré (`400`). Un nom d'utilisateur inconnu, ou qui n'est pas membre de l'agenda, renvoie `404`. L'ajout d'un membre se fait toujours avec `POST /calendars/:calendarId/addUser/:userName/:permission`.
 
 #### Suppression d'un agenda
 
