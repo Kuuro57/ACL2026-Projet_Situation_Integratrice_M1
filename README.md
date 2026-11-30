@@ -44,6 +44,8 @@ Ces routes utilisent aussi le cookie `accessToken`.
 | --- | --- | --- |
 | `POST` | `/calendars` | `201` avec le calendrier créé. |
 | `GET` | `/calendars/:calendarId/:period` | `200` avec la période demandée (`day`, `week` ou `month`) et ses rendez-vous. |
+| `GET` | `/calendars/:calendarId/ics` | `200` avec tous les rendez-vous de l'agenda en fichier iCalendar (`text/calendar`). |
+| `POST` | `/calendars/:calendarId/ics` | `200` avec `{ imported, duplicates, skipped }` après l'import d'un fichier `.ics`. |
 
 `POST /calendars` attend `{"name":"Perso"}` (texte non vide, aucun autre champ) dans un corps JSON/formulaire. L'utilisateur connecté devient `proprietaire` du calendrier. La réponse contient `id`, `name` et `permission`.
 
@@ -78,6 +80,20 @@ Exemple : `GET /calendars/1/week?date=2026-10-14` renvoie
 ```
 
 Avec la même date, `day` renvoie `2026-10-13T22:00:00.000Z` → `2026-10-14T22:00:00.000Z` et `month` renvoie `2026-09-30T22:00:00.000Z` → `2026-10-31T23:00:00.000Z` (le passage à l'heure d'hiver le 25 octobre décale la fin d'une heure en UTC).
+
+#### Export et import iCalendar (.ics)
+
+`GET /calendars/:calendarId/ics` est accessible à tous les membres (y compris `visiteur`) et renvoie le fichier en pièce jointe, nommé d'après l'agenda. Chaque rendez-vous devient un `VEVENT` en UTC, avec un `VALARM` s'il a un rappel.
+
+`POST /calendars/:calendarId/ics` est réservé au `proprietaire` et aux `editeur`. Le corps est le texte brut du fichier, envoyé avec `Content-Type: text/calendar` (2 Mo au maximum). Le paramètre facultatif `timeZone` sert à lire les heures sans fuseau (`Europe/Paris` par défaut). L'import :
+
+- reprend `DTSTART`, `DTEND` ou `DURATION`, `SUMMARY`, `DESCRIPTION` et le premier rappel `TRIGGER` avant le début ;
+- gère les dates en UTC, avec `TZID`, sans fuseau, ou sur une journée entière (un fuseau Windows inconnu est remplacé par `timeZone`) ;
+- n'importe que la première occurrence d'un rendez-vous récurrent (`RRULE` est ignoré) ;
+- ne recrée pas un rendez-vous déjà présent avec le même début, la même durée et le même titre (`duplicates`) ;
+- ignore les `VEVENT` inutilisables, par exemple sans date ou qui finissent avant de commencer (`skipped`).
+
+Un fichier vide ou qui n'est pas un iCalendar renvoie `400`.
 
 `period.start` et `period.end` sont les bornes de la période en UTC (`end` exclu). `events` contient les rendez-vous qui chevauchent cette période, y compris ceux commencés avant son début, triés par date de début.
 

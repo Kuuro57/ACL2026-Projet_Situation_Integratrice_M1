@@ -127,6 +127,10 @@ button:hover {
   color: #a12626;
 }
 
+#calendar-message[data-type="success"] {
+  color: #1f6b35;
+}
+
 .calendar-scroll {
   max-height: calc(100vh - 160px);
   overflow: auto;

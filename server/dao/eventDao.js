@@ -61,6 +61,20 @@ export class EventDAO {
     }
 
     /**
+     * Tous les RDV du calendrier, pour l'export et pour repérer les doublons à l'import.
+     */
+    findAllByCalendar(calendarId) {
+        return this.database.prepare(`
+            SELECT event.id, event.start, event.duration, event.title,
+                event.description, event.reminderTime, calendar2Event.calendar_id
+            FROM event
+            JOIN calendar2Event ON calendar2Event.event_id = event.id
+            WHERE calendar2Event.calendar_id = ?
+            ORDER BY event.start, event.id
+        `).all(calendarId);
+    }
+
+    /**
      * On ajoute le RDV et son lien ensemble, pour ne pas laisser de RDV sans calendrier.
      */
     create(calendarId, { start, duration, title, description = null, reminderTime = null }) {

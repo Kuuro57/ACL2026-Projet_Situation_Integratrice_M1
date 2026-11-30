@@ -27,6 +27,9 @@ const addUserDialog = document.querySelector("#add-user-dialog");
 const addUserForm = document.querySelector("#add-user-form");
 const addUserFormMessage = document.querySelector("#add-user-form-message");
 const addUserSubmitButton = document.querySelector("#add-user-submit");
+const exportButton = document.querySelector("#export-ics");
+const importButton = document.querySelector("#import-ics");
+const importFileInput = document.querySelector("#import-ics-file");
 
 const weekdayFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
 const rangeFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
@@ -95,8 +98,9 @@ function eventsOfDay(events, day) {
     return events.filter(event => new Date(event.start) < nextDay && eventEnd(event) > day);
 }
 
-function showMessage(text) {
+function showMessage(text, isError = true) {
     message.textContent = text;
+    message.dataset.type = isError ? "error" : "success";
     message.hidden = !text;
 }
 
@@ -371,6 +375,12 @@ function mergeEvents(results) {
 function setCanWrite(value) {
     canWrite = value;
     addButton.hidden = !value;
+    importButton.hidden = !value;
+}
+
+// Tous les membres peuvent exporter, y compris les visiteurs
+function setCanExport(value) {
+    exportButton.hidden = !value;
 }
 
 // Seul le propriétaire voit le bouton pour renommer l'agenda
@@ -405,6 +415,7 @@ async function loadPeriod() {
         const failed = results.find(({ response }) => !response.ok);
         if (failed) {
             setCanWrite(false);
+            setCanExport(false);
             setCanRename(false);
             setCanAddUser(false)
             render(start, []);
@@ -414,11 +425,13 @@ async function loadPeriod() {
 
         showCalendar(results[0].data.calendar);
         setCanWrite(writePermissions.has(results[0].data.calendar.permission));
+        setCanExport(true);
         render(start, mergeEvents(results));
     } catch (error) {
         console.error(error);
         if (request !== lastRequest) return;
         setCanWrite(false);
+        setCanExport(false);
         setCanRename(false);
         setCanAddUser(false)
         render(start, []);
@@ -666,6 +679,70 @@ async function submitUserAddition(submit) {
     }
 }
 
+// On passe par fetch pour pouvoir afficher l'erreur dans la page si l'export échoue
+async function exportIcs() {
+    exportButton.disabled = true;
+    showMessage("");
+    try {
+        const response = await fetch(`/calendars/${encodeURIComponent(calendarId)}/ics`);
+        if (!response.ok) {
+            const data = await response.json();
+            showMessage(data.error || "L'export a échoué");
+            return;
+        }
+
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(await response.blob());
+        link.download = `${calendarName || "agenda"}.ics`;
+        link.click();
+        URL.revokeObjectURL(link.href);
+    } catch (error) {
+        console.error(error);
+        showMessage("Le serveur est inaccessible, réessayez plus tard");
+    } finally {
+        exportButton.disabled = false;
+    }
+}
+
+function importSummary({ imported, duplicates, skipped }) {
+    const parts = [`${imported} rendez-vous importé${imported > 1 ? "s" : ""}`];
+    if (duplicates) parts.push(`${duplicates} déjà présent${duplicates > 1 ? "s" : ""}`);
+    if (skipped) parts.push(`${skipped} ignoré${skipped > 1 ? "s" : ""} (invalide${skipped > 1 ? "s" : ""})`);
+    return `${parts.join(", ")}.`;
+}
+
+async function importIcs() {
+    const file = importFileInput.files[0];
+    // On vide le champ pour pouvoir réimporter le même fichier ensuite
+    importFileInput.value = "";
+    if (!file) return;
+
+    importButton.disabled = true;
+    showMessage("");
+    try {
+        const params = new URLSearchParams({ timeZone });
+        const response = await fetch(`/calendars/${encodeURIComponent(calendarId)}/ics?${params}`, {
+            method: "POST",
+            headers: { "Content-Type": "text/calendar", "Accept": "application/json" },
+            body: await file.text()
+        });
+        const data = await response.json();
+
+        if (!response.ok) {
+            showMessage(data.error || "L'import a échoué");
+            return;
+        }
+
+        await loadPeriod();
+        showMessage(importSummary(data), false);
+    } catch (error) {
+        console.error(error);
+        showMessage("Le serveur est inaccessible, réessayez plus tard");
+    } finally {
+        importButton.disabled = false;
+    }
+}
+
 function move(step) {
     if (view === "day") current = addDays(current, step);
     if (view === "week") current = addDays(current, 7 * step);
@@ -686,6 +763,10 @@ document.querySelector("#event-cancel").addEventListener("click", () => eventDia
 renameButton.addEventListener("click", openRenameDialog);
 renameForm.addEventListener("submit", submitRename);
 document.querySelector("#rename-cancel").addEventListener("click", () => renameDialog.close());
+
+exportButton.addEventListener("click", exportIcs);
+importButton.addEventListener("click", () => importFileInput.click());
+importFileInput.addEventListener("change", importIcs);
 
 addUserButton.addEventListener("click", openUserAdditionDialog);
 addUserForm.addEventListener("submit", submitUserAddition);

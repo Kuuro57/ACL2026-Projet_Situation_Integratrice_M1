@@ -76,6 +76,14 @@ export function createApp({ database, secret }) {
     .get("/users/me", authenticate, userController.me);
 
   app
+    // Avant la route /:period, sinon « ics » serait lu comme une période
+    .get("/calendars/:calendarId/ics", authenticate, eventController.exportIcs)
+    .post(
+      "/calendars/:calendarId/ics",
+      authenticate,
+      express.text({ type: ["text/calendar", "text/plain"], limit: "2mb" }),
+      eventController.importIcs
+    )
     .post("/calendars/:calendarId/addUser/:userName/:permission", authenticate, calendarController.addUser)
     .post("/calendars", authenticate, calendarController.create)
     .patch("/calendars/:calendarId", authenticate, calendarController.rename)
