@@ -87,6 +87,7 @@ export function createApp({ database, secret }) {
     .post("/calendars/:calendarId/addUser/:userName/:permission", authenticate, calendarController.addUser)
     .post("/calendars", authenticate, calendarController.create)
     .patch("/calendars/:calendarId", authenticate, calendarController.rename)
+    .delete("/calendars/:calendarId", authenticate, calendarController.delete)
     .get("/calendars/:calendarId/:period", authenticate, calendarController.get)
     .get("/calendars", authenticate, calendarController.list);
 

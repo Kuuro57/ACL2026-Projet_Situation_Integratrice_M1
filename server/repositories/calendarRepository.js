@@ -135,4 +135,13 @@ export class CalendarRepository {
         }
         return this.findAccess(calendarId, newUserId);
     }
+
+    /**
+     * Supprime le calendrier et ses rendez-vous propres
+     * @param {number} calendarId Identifiant du calendrier
+     * @returns {boolean} true si le calendrier a été supprimé
+     */
+    delete(calendarId) {
+        return this.calendarDao.delete(calendarId);
+    }
 }

@@ -44,6 +44,11 @@ main {
   margin-bottom: 16px;
 }
 
+/* Le menu « Actions » est poussé tout à droite du titre */
+.calendar-heading .calendar-actions {
+  margin-left: auto;
+}
+
 #calendar-name {
   min-width: 0;
   margin: 0;

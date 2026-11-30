@@ -30,6 +30,9 @@ const addUserSubmitButton = document.querySelector("#add-user-submit");
 const exportButton = document.querySelector("#export-ics");
 const importButton = document.querySelector("#import-ics");
 const importFileInput = document.querySelector("#import-ics-file");
+const actionsToggle = document.querySelector("#calendar-actions");
+const deleteCalendarButton = document.querySelector("#delete-calendar");
+const deleteCalendarSeparator = document.querySelector("#delete-calendar-separator");
 
 const weekdayFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
 const rangeFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
@@ -378,9 +381,11 @@ function setCanWrite(value) {
     importButton.hidden = !value;
 }
 
-// Tous les membres peuvent exporter, y compris les visiteurs
+// Tous les membres peuvent exporter, y compris les visiteurs :
+// le menu « Actions » a donc toujours au moins un élément quand l'agenda est accessible
 function setCanExport(value) {
     exportButton.hidden = !value;
+    actionsToggle.hidden = !value;
 }
 
 // Seul le propriétaire voit le bouton pour renommer l'agenda
@@ -392,12 +397,18 @@ function setCanAddUser(value){
     addUserButton.hidden = !value;
 }
 
+function setCanDelete(value) {
+    deleteCalendarButton.hidden = !value;
+    deleteCalendarSeparator.hidden = !value;
+}
+
 function showCalendar(calendar) {
     calendarName = calendar.name;
     calendarNameLabel.textContent = calendar.name;
     document.title = calendar.name;
     setCanRename(calendar.permission === ownerPermission);
     setCanAddUser(calendar.permission === ownerPermission)
+    setCanDelete(calendar.permission === ownerPermission);
 }
 
 async function loadPeriod() {
@@ -418,6 +429,7 @@ async function loadPeriod() {
             setCanExport(false);
             setCanRename(false);
             setCanAddUser(false)
+            setCanDelete(false);
             render(start, []);
             showMessage(errorMessages[failed.response.status] || failed.data.error || "Impossible de charger le calendrier");
             return;
@@ -434,6 +446,7 @@ async function loadPeriod() {
         setCanExport(false);
         setCanRename(false);
         setCanAddUser(false)
+        setCanDelete(false);
         render(start, []);
         showMessage("Le serveur est inaccessible, réessayez plus tard");
     }
@@ -743,6 +756,37 @@ async function importIcs() {
     }
 }
 
+async function deleteCalendar() {
+    const confirmed = confirm(
+        `Supprimer l'agenda « ${calendarName} » ?\n\n`
+        + "Ses rendez-vous et ses partages seront supprimés pour tout le monde. Cette action est irréversible."
+    );
+    if (!confirmed) return;
+
+    deleteCalendarButton.disabled = true;
+    showMessage("");
+    try {
+        const response = await fetch(`/calendars/${encodeURIComponent(calendarId)}`, {
+            method: "DELETE",
+            headers: { "Accept": "application/json" }
+        });
+
+        // 204 : pas de corps à lire
+        if (!response.ok) {
+            const data = await response.json();
+            showMessage(data.error || "L'agenda n'a pas pu être supprimé");
+            return;
+        }
+
+        window.location.assign("/");
+    } catch (error) {
+        console.error(error);
+        showMessage("Le serveur est inaccessible, réessayez plus tard");
+    } finally {
+        deleteCalendarButton.disabled = false;
+    }
+}
+
 function move(step) {
     if (view === "day") current = addDays(current, step);
     if (view === "week") current = addDays(current, 7 * step);
@@ -767,6 +811,8 @@ document.querySelector("#rename-cancel").addEventListener("click", () => renameD
 exportButton.addEventListener("click", exportIcs);
 importButton.addEventListener("click", () => importFileInput.click());
 importFileInput.addEventListener("change", importIcs);
+
+deleteCalendarButton.addEventListener("click", deleteCalendar);
 
 addUserButton.addEventListener("click", openUserAdditionDialog);
 addUserForm.addEventListener("submit", submitUserAddition);
