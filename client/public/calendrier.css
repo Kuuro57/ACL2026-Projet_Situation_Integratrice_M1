@@ -198,10 +198,15 @@ button:hover {
   background-color: #fafafa;
 }
 
+
 .event {
+  --lane: 0;
+  --lanes: 1;
+  --lane-gap: 2px;
   position: absolute;
-  left: 4px;
-  right: 4px;
+  left: calc(4px + var(--lane) * (100% - 8px + var(--lane-gap)) / var(--lanes));
+  width: calc((100% - 8px + var(--lane-gap)) / var(--lanes) - var(--lane-gap));
+  overflow-wrap: anywhere;
   display: grid;
   align-content: start;
   gap: 2px;
