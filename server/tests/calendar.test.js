@@ -545,3 +545,91 @@ test("member changes reject unknown users, non-members, bad permissions and bad 
     assert.equal((await request("/calendars/abc/members", { cookie: owner.cookie })).response.status, 400);
 });
 
+test("calendar search returns matching appointments, their creator and date-filtered results", async t => {
+    const { request, signUp, createCalendar, addMember } = await fixture(t);
+    const owner = await signUp("owner");
+    const editor = await signUp("editor");
+    const outsider = await signUp("outsider");
+    const calendar = await createCalendar(owner);
+    addMember(calendar.id, editor.id, "editeur");
+
+    await request(`/calendars/${calendar.id}/events`, {
+        method: "POST",
+        cookie: owner.cookie,
+        body: {
+            start: "2026-11-30T09:00:00Z",
+            duration: 30,
+            title: "Planification",
+            description: "Préparer le lancement"
+        }
+    });
+    await request(`/calendars/${calendar.id}/events`, {
+        method: "POST",
+        cookie: editor.cookie,
+        body: {
+            start: "2026-12-02T14:00:00Z",
+            duration: 45,
+            title: "Point d'équipe",
+            description: "Suivi de planification"
+        }
+    });
+
+    const byText = await request(`/calendars/${calendar.id}/events/search?q=planification`, {
+        cookie: owner.cookie
+    });
+    assert.equal(byText.response.status, 200);
+    assert.deepEqual(
+        byText.data.events.map(({ title, creatorUsername }) => ({ title, creatorUsername })),
+        [
+            { title: "Planification", creatorUsername: "owner" },
+            { title: "Point d'équipe", creatorUsername: "editor" }
+        ]
+    );
+    assert.equal(byText.data.hasMore, false);
+
+    const params = new URLSearchParams({
+        q: "planification",
+        from: "2026-12-01T00:00:00.000Z",
+        to: "2026-12-03T00:00:00.000Z"
+    });
+    const byDate = await request(`/calendars/${calendar.id}/events/search?${params}`, {
+        cookie: owner.cookie
+    });
+    assert.deepEqual(byDate.data.events.map(event => event.title), ["Point d'équipe"]);
+
+    const denied = await request(`/calendars/${calendar.id}/events/search?q=planification`, {
+        cookie: outsider.cookie
+    });
+    assert.equal(denied.response.status, 403);
+    assert.equal((await request(`/calendars/${calendar.id}/events/search?q=x`, {
+        cookie: owner.cookie
+    })).response.status, 400);
+});
+
+test("calendar search uses the latest creator when SQLite reuses an event id", async t => {
+    const { database, request, signUp, createCalendar, addMember } = await fixture(t);
+    const owner = await signUp("owner");
+    const editor = await signUp("editor");
+    const calendar = await createCalendar(owner);
+    addMember(calendar.id, editor.id, "editeur");
+
+    const original = await request(`/calendars/${calendar.id}/events`, {
+        method: "POST",
+        cookie: owner.cookie,
+        body: { start: "2026-12-01T09:00:00Z", duration: 30, title: "Ancien événement" }
+    });
+    database.prepare("DELETE FROM event WHERE id = ?").run(original.data.id);
+    const replacement = await request(`/calendars/${calendar.id}/events`, {
+        method: "POST",
+        cookie: editor.cookie,
+        body: { start: "2026-12-02T09:00:00Z", duration: 30, title: "Nouvel événement" }
+    });
+    assert.equal(replacement.data.id, original.data.id);
+
+    const search = await request(`/calendars/${calendar.id}/events/search?q=nouvel`, {
+        cookie: owner.cookie
+    });
+    assert.equal(search.response.status, 200);
+    assert.equal(search.data.events[0].creatorUsername, "editor");
+});
+
