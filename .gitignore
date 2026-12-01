@@ -30,3 +30,7 @@ server/database/*.db
 
 # Variables d'environnement
 .env
+
+# Fichiers des IDE et du système
+.idea/
+.DS_Store

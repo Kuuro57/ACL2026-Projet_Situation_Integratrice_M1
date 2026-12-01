@@ -5,7 +5,6 @@ const list = document.querySelector("#history-list");
 const actionLabels = {
     calendar_created: "Agenda créé",
     calendar_renamed: "Agenda renommé",
-    calendar_deleted: "Agenda supprimé",
     member_added: "Membre ajouté",
     member_permission_changed: "Droit modifié",
     member_removed: "Membre retiré",
@@ -21,6 +20,11 @@ const fieldLabels = {
     description: "Description",
     reminderTime: "Rappel"
 };
+const permissionLabels = {
+    proprietaire: "Propriétaire",
+    editeur: "Éditeur",
+    visiteur: "Visiteur"
+};
 const dateFormat = new Intl.DateTimeFormat("fr-FR", {
     dateStyle: "medium",
     timeStyle: "short"
@@ -32,6 +36,10 @@ function displayValue(value, field) {
     if (field === "duration") return `${value} min`;
     if (field === "reminderTime") return `${value} min avant`;
     return String(value);
+}
+
+function permissionLabel(permission) {
+    return permissionLabels[permission] || permission;
 }
 
 function addDetail(entry, text) {
@@ -48,11 +56,11 @@ function renderDetails(entry, activity) {
     } else if (action === "calendar_renamed") {
         addDetail(entry, `Nom : ${details.name.before} → ${details.name.after}`);
     } else if (action === "member_added") {
-        addDetail(entry, `${details.username} (${details.permission})`);
+        addDetail(entry, `${details.username} (${permissionLabel(details.permission)})`);
     } else if (action === "member_permission_changed") {
-        addDetail(entry, `${details.username} : ${details.permission.before} → ${details.permission.after}`);
+        addDetail(entry, `${details.username} : ${permissionLabel(details.permission.before)} → ${permissionLabel(details.permission.after)}`);
     } else if (action === "member_removed") {
-        addDetail(entry, `${details.username} (${details.permission})`);
+        addDetail(entry, `${details.username} (${permissionLabel(details.permission)})`);
     } else if (action === "event_created" || action === "event_deleted") {
         const event = details.event;
         addDetail(entry, `${event.title} — ${dateFormat.format(new Date(event.start))}`);

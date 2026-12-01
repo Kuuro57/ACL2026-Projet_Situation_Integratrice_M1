@@ -349,10 +349,8 @@ export class CalendarService {
                     "Seul le propriétaire peut supprimer ce calendrier."
                 );
             }
-            this.activityService.record(
-                userId, id, "calendar_deleted", `Agenda supprimé : ${calendar.name}`,
-                { name: calendar.name }
-            );
+
+            // Pas de log ici : l'historique de l'agenda est supprimé avec lui
             this.calendarRepository.delete(id);
         }, true);
     }
@@ -369,6 +367,7 @@ export class CalendarService {
             return this.activityService.findByCalendar(id);
         });
     }
+
     /**
      * Vérifie que l'utilisateur connecté est le propriétaire de l'agenda
      * À appeler dans une transaction
@@ -446,7 +445,6 @@ export class CalendarService {
 
         return this.calendarRepository.transaction(() => {
             this.requireOwner(userId, id, "Seul le propriétaire peut gérer le partage de ce calendrier.");
-            this.requireSharedMember(id, memberId);
             const member = this.requireSharedMember(id, memberId);
             const updated = this.calendarRepository.updateMemberPermission(id, memberId, permission);
             this.activityService.record(

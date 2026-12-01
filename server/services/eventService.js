@@ -221,7 +221,6 @@ export class EventService {
 
         return this.eventRepository.transaction(() => {
             this.requireCalendarWrite(userId, calendar);
-            this.requireEventWrite(userId, calendar, id);
             const current = this.requireEventWrite(userId, calendar, id);
             const linkedCalendars = this.eventRepository.findLinkedCalendarAccess(id, userId);
             const deleted = this.eventRepository.delete(calendar, id);
