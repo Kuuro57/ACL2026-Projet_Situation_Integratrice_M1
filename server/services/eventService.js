@@ -109,8 +109,9 @@ function validateData(data, partial = false) {
 }
 
 export class EventService {
-    constructor(eventRepository) {
+    constructor(eventRepository, activityService) {
         this.eventRepository = eventRepository;
+        this.activityService = activityService;
     }
 
     // L'identité vient du JWT vérifié, pas d'un userId que le client pourrait choisir.
@@ -172,7 +173,12 @@ export class EventService {
 
         return this.eventRepository.transaction(() => {
             this.requireCalendarWrite(userId, id);
-            return this.eventRepository.create(id, event);
+            const created = this.eventRepository.create(id, event);
+            this.activityService.record(
+                userId, id, "event_created", `Rendez-vous créé : ${created.title}`,
+                { event: created }, created.id
+            );
+            return created;
         });
     }
 
@@ -186,7 +192,24 @@ export class EventService {
         return this.eventRepository.transaction(() => {
             this.requireCalendarWrite(userId, calendar);
             const current = this.requireEventWrite(userId, calendar, id);
-            return this.eventRepository.update(calendar, id, { ...current, ...changes });
+            const linkedCalendars = this.eventRepository.findLinkedCalendarAccess(id, userId);
+            const updated = this.eventRepository.update(calendar, id, { ...current, ...changes });
+            const changedFields = Object.fromEntries(Object.keys(changes).map(field => [
+                field,
+                { before: current[field], after: updated[field] }
+            ]));
+
+            for (const linkedCalendar of linkedCalendars) {
+                this.activityService.record(
+                    userId,
+                    linkedCalendar.calendarId,
+                    "event_updated",
+                    `Rendez-vous modifié : ${updated.title}`,
+                    { changes: changedFields },
+                    id
+                );
+            }
+            return updated;
         });
     }
 
@@ -198,8 +221,22 @@ export class EventService {
 
         return this.eventRepository.transaction(() => {
             this.requireCalendarWrite(userId, calendar);
-            this.requireEventWrite(userId, calendar, id);
-            return this.eventRepository.delete(calendar, id);
+            const current = this.requireEventWrite(userId, calendar, id);
+            const linkedCalendars = this.eventRepository.findLinkedCalendarAccess(id, userId);
+            const deleted = this.eventRepository.delete(calendar, id);
+            if (deleted) {
+                for (const linkedCalendar of linkedCalendars) {
+                    this.activityService.record(
+                        userId,
+                        linkedCalendar.calendarId,
+                        "event_deleted",
+                        `Rendez-vous supprimé : ${current.title}`,
+                        { event: current },
+                        id
+                    );
+                }
+            }
+            return deleted;
         });
     }
 
@@ -263,17 +300,32 @@ export class EventService {
 
             let imported = 0;
             let duplicates = 0;
+            const importedEvents = [];
             for (const event of events) {
                 const key = keyOf(event);
                 if (existing.has(key)) {
                     duplicates++;
                     continue;
                 }
-                this.eventRepository.create(id, event);
+                const created = this.eventRepository.create(id, event);
+                importedEvents.push({
+                    id: created.id,
+                    title: created.title,
+                    start: created.start,
+                    duration: created.duration
+                });
                 existing.add(key);
                 imported++;
             }
-            return { imported, duplicates, skipped };
+            const result = { imported, duplicates, skipped };
+            this.activityService.record(
+                userId,
+                id,
+                "ics_imported",
+                `Import iCalendar : ${imported} ajouté(s), ${duplicates} doublon(s), ${skipped} ignoré(s)`,
+                { ...result, events: importedEvents }
+            );
+            return result;
         });
     }
 }

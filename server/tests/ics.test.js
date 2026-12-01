@@ -232,6 +232,14 @@ test("un agenda exporté puis réimporté dans un autre agenda garde ses rendez-
     const again = await importIcs(target.id, text, owner.cookie);
     assert.deepEqual(again.data, { imported: 0, duplicates: 2, skipped: 0 });
 
+    const history = await json(`/calendars/${target.id}/history`, { cookie: owner.cookie });
+    const imports = history.data.filter(activity => activity.action === "ics_imported");
+    assert.equal(imports.length, 2);
+    assert.deepEqual(imports.map(activity => activity.details.imported), [0, 2]);
+    assert.equal(imports[1].details.events.length, 2);
+    assert.deepEqual(imports[1].details.events.map(event => event.title), ["Réunion", "TD"]);
+
+
     const week = await json(`/calendars/${target.id}/week?date=2026-11-26&timeZone=Europe/Paris`, { cookie: owner.cookie });
     assert.deepEqual(
         week.data.events.map(({ start, duration, title, description, reminderTime }) =>

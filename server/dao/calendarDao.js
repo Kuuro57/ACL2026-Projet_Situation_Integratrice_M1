@@ -157,6 +157,16 @@ export class CalendarDAO {
                 )
         `).run(calendarId, calendarId);
 
+        this.database.prepare(`
+            DELETE FROM logs
+            WHERE id IN (
+                SELECT logs_id FROM history2Calendar WHERE calendar_id = ?
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM history2Calendar AS other
+                WHERE other.logs_id = logs.id AND other.calendar_id <> ?
+            )
+        `).run(calendarId, calendarId);
         const result = this.database.prepare("DELETE FROM calendar WHERE id = ?").run(calendarId);
         return result.changes > 0;
     }
