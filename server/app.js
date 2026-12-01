@@ -15,6 +15,10 @@ import { CalendarDAO } from "./dao/calendarDao.js";
 import { CalendarRepository } from "./repositories/calendarRepository.js";
 import { CalendarService } from "./services/calendarService.js";
 import { createCalendarController } from "./controllers/calendarController.js";
+import { ActivityDAO } from "./dao/activityDao.js";
+import { ActivityRepository } from "./repositories/activityRepository.js";
+import { ActivityService } from "./services/activityService.js";
+import { migrateDatabase } from "./database/migrations.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -31,7 +35,11 @@ export function createApp({ database, secret }) {
     throw new Error("La variable d'environnement SECRET est obligatoire.");
   }
 
+  migrateDatabase(database);
   // On branche les couches dans l'ordre : DAO -> repository -> service -> contrôleur
+  const activityDao = new ActivityDAO(database);
+  const activityRepository = new ActivityRepository(activityDao);
+  const activityService = new ActivityService(activityRepository);
   const userDao = new UserDAO(database);
   const userRepository = new UserRepository(userDao);
   const userService = new UserService(userRepository, { secret });
@@ -39,11 +47,11 @@ export function createApp({ database, secret }) {
   const authenticate = createAuthenticate(userService);
   const eventDao = new EventDAO(database);
   const eventRepository = new EventRepository(eventDao);
-  const eventService = new EventService(eventRepository);
+  const eventService = new EventService(eventRepository, activityService);
   const eventController = createEventController(eventService);
   const calendarDao = new CalendarDAO(database);
   const calendarRepository = new CalendarRepository(calendarDao);
-  const calendarService = new CalendarService(calendarRepository);
+  const calendarService = new CalendarService(calendarRepository, activityService);
   const calendarController = createCalendarController(calendarService, userService);
   const pageController = createPageController(userService, calendarRepository);
 
@@ -66,7 +74,8 @@ export function createApp({ database, secret }) {
     .get("/calendars/nouveau", pageController.createCalendar)
     .get("/", pageController.menu)
     .get("/connexion", pageController.login)
-    .get("/calendarview/:calendarId", pageController.calendar);
+    .get("/calendarview/:calendarId", pageController.calendar)
+    .get("/calendarview/:calendarId/history", pageController.history);
 
   // Routes API
   app
@@ -87,6 +96,7 @@ export function createApp({ database, secret }) {
     .post("/calendars/:calendarId/addUser/:userName/:permission", authenticate, calendarController.addUser)
     // Avant la route /:period, sinon « members » serait lu comme une période
     .get("/calendars/:calendarId/members", authenticate, calendarController.listMembers)
+    .get("/calendars/:calendarId/history", authenticate, calendarController.history)
     .patch("/calendars/:calendarId/members/:userName", authenticate, calendarController.updateMember)
     .delete("/calendars/:calendarId/members/:userName", authenticate, calendarController.removeMember)
     .post("/calendars", authenticate, calendarController.create)

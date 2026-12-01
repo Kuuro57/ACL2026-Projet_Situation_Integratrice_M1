@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= title %></title>
+    <link rel="stylesheet" href="/assets/historique.css" />
+  </head>
+  <body>
+    <main id="history" data-calendar-id="<%= calendarId %>">
+      <a class="back-link" href="/calendarview/<%= calendarId %>">&larr; Retour à l'agenda</a>
+      <h1>Historique de l'agenda</h1>
+      <p id="history-message" role="status" aria-live="polite">Chargement de l'historique…</p>
+      <ol id="history-list" aria-live="polite"></ol>
+    </main>
+    <script src="/assets/historique.js" defer></script>
+  </body>
+</html>

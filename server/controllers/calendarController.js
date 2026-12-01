@@ -151,6 +151,18 @@ export function createCalendarController(calendarService, userService) {
         },
 
         /**
+         * Renvoie l'historique du calendrier (propriétaire uniquement).
+         */
+        history(req, res) {
+            try {
+                const history = calendarService.listHistory(res.locals.user?.id, req.params.calendarId);
+                return res.status(200).json(history);
+            } catch (error) {
+                return respondToError(error, res, "Erreur lors de la récupération de l'historique.");
+            }
+        },
+
+        /**
          * Change le droit d'un membre : le corps contient { "permission": "editeur" | "visiteur" }
          * @param {import("express").Request} req Requête
          * @param {import("express").Response} res Réponse
