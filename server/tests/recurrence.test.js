@@ -732,3 +732,49 @@ test("occurrenceStart doit être une occurrence présente ; sans répétition, l
     assert.deepEqual([data.start, data.recurrence], ["2026-12-15T13:00:00.000Z", null]);
 });
 
+
+// --- Recherche et rendez-vous répétés --------------------------------------------------------------
+
+test("la recherche par période trouve une série à sa première occurrence présente dans la période", async t => {
+    const { createEvent, deleteOccurrence, json, calendar } = await fixture(t);
+    const { data: event } = await createEvent(weeklyCourse);
+    await deleteOccurrence(event.id, "2027-01-05T09:00:00.000Z");
+    const search = params => json(`/calendars/${calendar.id}/events/search?${new URLSearchParams(params)}`);
+
+    // La série a commencé en décembre ; le 05/01 est supprimé, donc la 1re occurrence de janvier est le 12
+    const january = await search({ from: "2027-01-01T00:00:00.000Z", to: "2027-02-01T00:00:00.000Z" });
+    assert.deepEqual(january.data.events.map(item => [item.id, item.start, item.seriesStart]),
+        [[event.id, "2027-01-12T09:00:00.000Z", "2026-12-01T09:00:00.000Z"]]);
+
+    // Avant le début de la série : rien
+    const before = await search({ from: "2026-11-01T00:00:00.000Z", to: "2026-12-01T00:00:00.000Z" });
+    assert.deepEqual(before.data.events, []);
+
+    // Texte et période ensemble
+    const both = await search({ q: "cour", from: "2026-12-02T00:00:00.000Z" });
+    assert.equal(both.data.events[0].start, "2026-12-08T09:00:00.000Z");
+});
+
+test("la recherche de texte seule montre la prochaine occurrence d'une série", async t => {
+    const { createEvent, json, calendar } = await fixture(t);
+    await createEvent({ ...weeklyCourse, start: "2020-01-07T09:00:00Z", title: "Yoga" });
+    await createEvent({ ...weeklyCourse, start: "2020-01-07T09:00:00Z", title: "Yoga fini",
+        recurrence: { ...weeklyCourse.recurrence, until: "2020-01-21" } });
+
+    const { data } = await json(`/calendars/${calendar.id}/events/search?q=yoga`);
+    const byTitle = Object.fromEntries(data.events.map(item => [item.title, item.start]));
+    const next = Date.parse(byTitle.Yoga);
+    assert.ok(next >= Date.now() && next < Date.now() + 8 * 86400000, byTitle.Yoga);
+    // Série terminée : sa première occurrence
+    assert.equal(byTitle["Yoga fini"], "2020-01-07T09:00:00.000Z");
+});
+
+test("la recherche donne le créateur d'une occurrence modifiée à part", async t => {
+    const { createEvent, updateOccurrence, json, calendar } = await fixture(t);
+    const { data: event } = await createEvent(weeklyCourse);
+    await updateOccurrence(event.id, "2026-12-08T09:00:00.000Z", { title: "Rattrapage" });
+
+    const { data } = await json(`/calendars/${calendar.id}/events/search?q=rattrapage`);
+    assert.deepEqual(data.events.map(item => [item.title, item.creatorUsername, item.recurrence]),
+        [["Rattrapage", "owner", null]]);
+});

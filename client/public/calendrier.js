@@ -46,6 +46,15 @@ const importFileInput = document.querySelector("#import-ics-file");
 const actionsToggle = document.querySelector("#calendar-actions");
 const deleteCalendarButton = document.querySelector("#delete-calendar");
 const deleteCalendarSeparator = document.querySelector("#delete-calendar-separator");
+const eventSearchInput = document.querySelector("#event-search");
+const eventSearchFrom = document.querySelector("#event-search-from");
+const eventSearchTo = document.querySelector("#event-search-to");
+const eventSearchSuggestions = document.querySelector("#event-search-suggestions");
+const eventSearchStatus = document.querySelector("#event-search-status");
+const clearEventSearchButton = document.querySelector("#clear-event-search");
+const toggleEventSearchButton = document.querySelector("#toggle-event-search");
+const eventSearchPanel = document.querySelector("#event-search-panel");
+const eventSearchToggleLabel = document.querySelector("#event-search-toggle-label");
 
 const weekdayFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
 const rangeFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
@@ -77,6 +86,11 @@ let editedEvent = null;
 let calendarName = "";
 let nowLine = null;
 let nowLineDay = null;
+let searchTimer = null;
+let searchRequest = 0;
+let searchResults = [];
+let activeSuggestion = -1;
+let highlightedEventId = null;
 
 function mondayOf(date) {
     const result = new Date(date);
@@ -248,6 +262,8 @@ function renderEvent({ event, from, to, lane, lanes }, dayStart, dayEnd) {
     const bottom = Math.max(minuteOfDay(to, dayEnd), top + 1);
 
     const block = createElement("article", "event");
+    // Les occurrences d'une série partagent leur id : on surligne seulement celle choisie
+    block.classList.toggle("search-highlight", `${event.id}@${event.start}` === highlightedEventId);
     block.style.top = `${top / (24 * 60) * 100}%`;
     block.style.height = `${(bottom - top) / (24 * 60) * 100}%`;
     block.style.setProperty("--lane", lane);
@@ -444,6 +460,151 @@ async function fetchPeriod(period, date) {
         headers: { "Accept": "application/json" }
     });
     return { response, data: await response.json() };
+}
+
+function dateInputBoundary(value, inclusiveEnd = false) {
+    if (!value) return null;
+    const [year, month, day] = value.split("-").map(Number);
+    const date = new Date(year, month - 1, day);
+    if (inclusiveEnd) date.setDate(date.getDate() + 1);
+    return date.toISOString();
+}
+
+function hideSearchSuggestions() {
+    eventSearchSuggestions.hidden = true;
+    eventSearchInput.setAttribute("aria-expanded", "false");
+    eventSearchInput.removeAttribute("aria-activedescendant");
+    activeSuggestion = -1;
+}
+
+function setSearchPanelOpen(open) {
+    eventSearchPanel.hidden = !open;
+    toggleEventSearchButton.setAttribute("aria-expanded", String(open));
+    toggleEventSearchButton.setAttribute(
+        "aria-label",
+        open ? "Masquer la recherche" : "Ouvrir la recherche"
+    );
+    eventSearchToggleLabel.textContent = open ? "Masquer" : "Rechercher";
+
+    if (open) {
+        eventSearchInput.focus();
+    } else {
+        hideSearchSuggestions();
+    }
+}
+
+function renderSearchSuggestions(events) {
+    searchResults = events;
+    activeSuggestion = -1;
+    eventSearchInput.removeAttribute("aria-activedescendant");
+    eventSearchSuggestions.replaceChildren();
+
+    events.forEach((event, index) => {
+        const option = createElement("li", "event-search-suggestion");
+        option.id = `event-search-option-${index}`;
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        option.append(
+            createElement("span", "event-search-suggestion-title", displayTitle(event)),
+            createElement(
+                "span",
+                "event-search-suggestion-details",
+                // Pour une série, la date affichée est celle de l'occurrence trouvée
+                `${dayFormat.format(new Date(event.start))} · ${timeFormat.format(new Date(event.start))}`
+                    + (event.recurrence ? ` · ${describeRecurrence(event.recurrence).toLowerCase()}` : "")
+            ),
+            createElement(
+                "span",
+                "event-search-suggestion-creator",
+                `Créé par : ${event.creatorUsername || "Créateur inconnu"}`
+            )
+        );
+        option.addEventListener("click", () => selectSearchResult(event));
+        eventSearchSuggestions.append(option);
+    });
+
+    eventSearchSuggestions.hidden = events.length === 0;
+    eventSearchInput.setAttribute("aria-expanded", String(events.length > 0));
+}
+
+function setActiveSuggestion(index) {
+    if (searchResults.length === 0) return;
+    activeSuggestion = (index + searchResults.length) % searchResults.length;
+    for (const [optionIndex, option] of [...eventSearchSuggestions.children].entries()) {
+        const selected = optionIndex === activeSuggestion;
+        option.setAttribute("aria-selected", String(selected));
+        if (selected) {
+            eventSearchInput.setAttribute("aria-activedescendant", option.id);
+            option.scrollIntoView({ block: "nearest" });
+        }
+    }
+}
+
+async function searchEvents() {
+    const request = ++searchRequest;
+    const query = eventSearchInput.value.trim();
+    const from = dateInputBoundary(eventSearchFrom.value);
+    const to = dateInputBoundary(eventSearchTo.value, true);
+
+    if (!query && !from && !to) {
+        eventSearchStatus.textContent = "";
+        hideSearchSuggestions();
+        return;
+    }
+    if (query && query.length < 2) {
+        eventSearchStatus.textContent = "Saisissez au moins 2 caractères pour rechercher.";
+        hideSearchSuggestions();
+        return;
+    }
+    if (from && to && from >= to) {
+        eventSearchStatus.textContent = "La date de début doit précéder la date de fin.";
+        hideSearchSuggestions();
+        return;
+    }
+
+    const params = new URLSearchParams();
+    if (query) params.set("q", query);
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+
+    eventSearchStatus.textContent = "Recherche en cours…";
+    try {
+        const response = await fetch(
+            `/calendars/${encodeURIComponent(calendarId)}/events/search?${params}`,
+            { headers: { "Accept": "application/json" } }
+        );
+        const data = await response.json();
+        if (request !== searchRequest) return;
+        if (!response.ok) {
+            throw new Error(data.error || "La recherche a échoué.");
+        }
+
+        renderSearchSuggestions(data.events);
+        eventSearchStatus.textContent = data.events.length
+            ? data.hasMore ? "Affinez la recherche pour voir d'autres résultats." : `${data.events.length} résultat(s).`
+            : "Aucun rendez-vous trouvé.";
+    } catch (error) {
+        if (request !== searchRequest) return;
+        console.error(error);
+        hideSearchSuggestions();
+        eventSearchStatus.textContent = error.message || "La recherche est indisponible.";
+    }
+}
+
+function scheduleEventSearch() {
+    clearTimeout(searchTimer);
+    searchRequest++;
+    searchTimer = setTimeout(searchEvents, 250);
+}
+
+function selectSearchResult(event) {
+    clearTimeout(searchTimer);
+    eventSearchInput.value = event.title;
+    eventSearchStatus.textContent = "Rendez-vous sélectionné.";
+    setSearchPanelOpen(false);
+    highlightedEventId = `${event.id}@${event.start}`;
+    current = startOfDay(new Date(event.start));
+    setView("day");
 }
 
 // La grille déborde sur les mois voisins, on demande aussi ses semaines de début et de fin
@@ -1152,6 +1313,39 @@ function move(step) {
 for (const button of viewButtons) {
     button.addEventListener("click", () => setView(button.dataset.view));
 }
+
+toggleEventSearchButton.addEventListener("click", () => {
+    setSearchPanelOpen(eventSearchPanel.hidden);
+});
+eventSearchInput.addEventListener("input", scheduleEventSearch);
+eventSearchFrom.addEventListener("change", scheduleEventSearch);
+eventSearchTo.addEventListener("change", scheduleEventSearch);
+eventSearchInput.addEventListener("keydown", (keyEvent) => {
+    if (keyEvent.key === "ArrowDown" && !eventSearchSuggestions.hidden) {
+        keyEvent.preventDefault();
+        setActiveSuggestion(activeSuggestion + 1);
+    } else if (keyEvent.key === "ArrowUp" && !eventSearchSuggestions.hidden) {
+        keyEvent.preventDefault();
+        setActiveSuggestion(activeSuggestion < 0 ? searchResults.length - 1 : activeSuggestion - 1);
+    } else if (keyEvent.key === "Enter" && activeSuggestion >= 0) {
+        keyEvent.preventDefault();
+        selectSearchResult(searchResults[activeSuggestion]);
+    } else if (keyEvent.key === "Escape") {
+        hideSearchSuggestions();
+    }
+});
+clearEventSearchButton.addEventListener("click", () => {
+    clearTimeout(searchTimer);
+    searchRequest++;
+    eventSearchInput.value = "";
+    eventSearchFrom.value = "";
+    eventSearchTo.value = "";
+    eventSearchStatus.textContent = "";
+    hideSearchSuggestions();
+});
+document.addEventListener("click", (clickEvent) => {
+    if (!clickEvent.target.closest(".calendar-search")) hideSearchSuggestions();
+});
 
 addButton.addEventListener("click", () => openEventDialog());
 eventForm.addEventListener("submit", submitEvent);

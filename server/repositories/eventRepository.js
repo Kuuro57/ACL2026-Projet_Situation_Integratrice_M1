@@ -16,6 +16,7 @@ function toEvent(row) {
         title: row.title,
         description: row.description,
         reminderTime: row.reminderTime,
+        creatorUsername: row.creator_username ?? null,
         recurrence: recurrenceFromRow(row)
     };
 }
@@ -110,6 +111,16 @@ export class EventRepository {
 
     linkToCalendar(eventId, calendarId) {
         this.eventDao.linkToCalendar(eventId, calendarId);
+    }
+
+    /**
+     * Recherche des rendez-vous par texte et/ou intervalle de dates.
+     */
+    searchByCalendar(calendarId, options) {
+        return withExceptions(
+            this.eventDao.searchByCalendar(calendarId, options).map(toEvent),
+            ids => this.eventDao.findExceptionsFor(ids)
+        );
     }
 
     /**

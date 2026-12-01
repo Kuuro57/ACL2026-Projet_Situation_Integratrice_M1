@@ -70,5 +70,6 @@ export function migrateDatabase(database) {
         CREATE INDEX IF NOT EXISTS idx_history2Calendar_calendar
             ON history2Calendar (calendar_id, logs_id);
         CREATE INDEX IF NOT EXISTS idx_logs_date ON logs (date, id);
+        CREATE INDEX IF NOT EXISTS idx_logs_event_creator ON logs (action, event_id, date, id);
     `);
 }

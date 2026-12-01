@@ -301,3 +301,39 @@ export function shiftSeriesStart(seriesStart, timeZone, from, to) {
         .toUTC().toISO();
 }
 
+/**
+ * Première occurrence encore présente qui commence à partir de « after » (et avant « before »).
+ * Sert à la recherche : une série y apparaît une seule fois, à cette occurrence.
+ * @param {Object} event Rendez-vous (avec ses exceptions)
+ * @param {string} after Début minimal (inclus), ISO
+ * @param {?string} [before] Début maximal (exclu), ISO
+ * @returns {?Object} L'occurrence (start, seriesStart), ou null
+ */
+export function nextOccurrence(event, after, before = null) {
+    const { exceptions = [], ...series } = event;
+    const from = Date.parse(after);
+    const limit = before ? Date.parse(before) : Infinity;
+    if (!event.recurrence) {
+        const start = Date.parse(event.start);
+        return start >= from && start < limit ? series : null;
+    }
+
+    const { frequency, interval, timeZone } = event.recurrence;
+    const unit = UNITS[frequency];
+    const first = firstOccurrence(event.start, timeZone);
+    const last = untilInstant(event.recurrence)?.toMillis() ?? Infinity;
+    const removed = new Set(exceptions);
+    // On saute près de « after », puis on avance ; chaque exception cache au plus une occurrence
+    const elapsed = Math.floor(DateTime.fromMillis(from, { zone: timeZone }).diff(first, unit).as(unit) / interval) - 1;
+    let step = Math.max(0, elapsed);
+    for (let checked = 0; checked < (removed.size + 1) * 100; checked++, step++) {
+        const occurrence = occurrenceAt(first, frequency, step * interval);
+        if (!occurrence) continue;
+        const start = occurrence.toMillis();
+        if (start > last || start >= limit) return null;
+        const iso = occurrence.toUTC().toISO();
+        if (start >= from && !removed.has(iso)) return { ...series, start: iso, seriesStart: event.start };
+    }
+    return null;
+}
+

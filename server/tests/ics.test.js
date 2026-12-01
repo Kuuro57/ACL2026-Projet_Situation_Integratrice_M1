@@ -243,6 +243,9 @@ test("un agenda exporté puis réimporté dans un autre agenda garde ses rendez-
     assert.equal(imports[1].details.events.length, 2);
     assert.deepEqual(imports[1].details.events.map(event => event.title), ["Réunion", "TD"]);
 
+    const search = await json(`/calendars/${target.id}/events/search?q=Réunion`, { cookie: owner.cookie });
+    assert.equal(search.response.status, 200);
+    assert.equal(search.data.events[0].creatorUsername, "owner");
 
     const week = await json(`/calendars/${target.id}/week?date=2026-11-26&timeZone=Europe/Paris`, { cookie: owner.cookie });
     assert.deepEqual(

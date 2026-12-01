@@ -47,6 +47,38 @@
         </nav>
       </header>
 
+      <section class="calendar-search" aria-label="Recherche de rendez-vous">
+        <button type="button" id="toggle-event-search" class="button-secondary calendar-search-toggle"
+          aria-expanded="false" aria-controls="event-search-panel" aria-label="Ouvrir la recherche">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="10.5" cy="10.5" r="6.5"></circle>
+            <path d="m15.5 15.5 5 5"></path>
+          </svg>
+          <span id="event-search-toggle-label">Rechercher</span>
+        </button>
+        <div id="event-search-panel" class="calendar-search-panel" hidden>
+          <div class="calendar-search-fields">
+            <div class="form-field calendar-search-query">
+              <label for="event-search">Rechercher un rendez-vous</label>
+              <input id="event-search" type="search" autocomplete="off" role="combobox"
+                aria-autocomplete="list" aria-expanded="false" aria-controls="event-search-suggestions"
+                placeholder="Titre ou description" />
+            </div>
+            <div class="form-field">
+              <label for="event-search-from">À partir du</label>
+              <input id="event-search-from" type="date" />
+            </div>
+            <div class="form-field">
+              <label for="event-search-to">Jusqu'au</label>
+              <input id="event-search-to" type="date" />
+            </div>
+            <button type="button" id="clear-event-search" class="button-secondary">Effacer</button>
+          </div>
+          <ul id="event-search-suggestions" class="event-search-suggestions" role="listbox" hidden></ul>
+          <p id="event-search-status" class="event-search-status" aria-live="polite"></p>
+        </div>
+      </section>
+
       <p id="calendar-message" role="alert" aria-live="polite" hidden></p>
 
       <div class="calendar-scroll">
