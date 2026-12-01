@@ -232,11 +232,6 @@ test("un agenda exporté puis réimporté dans un autre agenda garde ses rendez-
     const again = await importIcs(target.id, text, owner.cookie);
     assert.deepEqual(again.data, { imported: 0, duplicates: 2, skipped: 0 });
 
-<<<<<<< HEAD
-<<<<<<< Updated upstream
-=======
-=======
->>>>>>> master
     const history = await json(`/calendars/${target.id}/history`, { cookie: owner.cookie });
     const imports = history.data.filter(activity => activity.action === "ics_imported");
     assert.equal(imports.length, 2);
@@ -244,15 +239,10 @@ test("un agenda exporté puis réimporté dans un autre agenda garde ses rendez-
     assert.equal(imports[1].details.events.length, 2);
     assert.deepEqual(imports[1].details.events.map(event => event.title), ["Réunion", "TD"]);
 
-<<<<<<< HEAD
     const search = await json(`/calendars/${target.id}/events/search?q=Réunion`, { cookie: owner.cookie });
     assert.equal(search.response.status, 200);
     assert.equal(search.data.events[0].creatorUsername, "owner");
 
->>>>>>> Stashed changes
-=======
-
->>>>>>> master
     const week = await json(`/calendars/${target.id}/week?date=2026-11-26&timeZone=Europe/Paris`, { cookie: owner.cookie });
     assert.deepEqual(
         week.data.events.map(({ start, duration, title, description, reminderTime }) =>
