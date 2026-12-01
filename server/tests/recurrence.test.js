@@ -199,8 +199,8 @@ test("une répétition a des valeurs par défaut et refuse les valeurs invalides
         assert.equal(response.status, 400, JSON.stringify(recurrence));
     }
 
-    // Un rdv de 25 h chaque jour chevaucherait le suivant
-    const tooLong = await createEvent({ ...base, duration: 25 * 60, recurrence: { frequency: "jour" } });
+    // Plus de 25 h chaque jour chevaucherait le suivant (25 h pile est permis : journée du changement d'heure)
+    const tooLong = await createEvent({ ...base, duration: 25 * 60 + 1, recurrence: { frequency: "jour" } });
     assert.equal(tooLong.response.status, 400);
     assert.match(tooLong.data.error, /plus longtemps/);
 });
@@ -388,9 +388,12 @@ test("les occurrences retirées suivent la série quand elle est décalée", asy
     assert.deepEqual(weekStarts(await week("2026-12-08")), []);
     assert.deepEqual(weekStarts(await week("2026-12-15")), ["Cours 2026-12-16T10:00:00.000Z"]);
 
-    // Changer la règle (toutes les semaines -> tous les jours) abandonne les anciennes exceptions
+    // Changer la règle (toutes les semaines -> tous les jours) garde l'exception du 9, qui tombe encore
+    // sur une occurrence : 6 jours sur 7 cette semaine-là
     await updateEvent(event.id, { recurrence: { ...weeklyCourse.recurrence, frequency: "jour" } });
-    assert.equal((await week("2026-12-08")).data.events.length, 7);
+    const days = (await week("2026-12-08")).data.events.map(item => item.start);
+    assert.equal(days.length, 6);
+    assert.ok(!days.includes("2026-12-09T10:00:00.000Z"));
 });
 
 test("supprimer la dernière occurrence d'une série qui a une fin supprime le rendez-vous", async t => {
@@ -486,3 +489,170 @@ test("l'import relie une occurrence modifiée (RECURRENCE-ID) à sa série par l
     ]);
 });
 
+
+// --- Non-régression : cas trouvés à la relecture ------------------------------------------------
+
+const importText = (rawFetch, calendarId, lines) => rawFetch(`/calendars/${calendarId}/ics?timeZone=Europe/Paris`, {
+    method: "POST",
+    headers: { "Content-Type": "text/calendar", Accept: "application/json" },
+    body: ["BEGIN:VCALENDAR", ...lines.flat(), "END:VCALENDAR"].join("\r\n")
+}).then(response => response.json());
+
+test("import : une occurrence modifiée à l'heure de sa série n'est pas prise pour un doublon", async t => {
+    const { rawFetch, json, calendar } = await fixture(t);
+    // Google : seule la description de la 1re occurrence a changé ; l'ordre du fichier ne compte pas
+    const result = await importText(rawFetch, calendar.id, [
+        ["BEGIN:VEVENT", "UID:x@g", "RECURRENCE-ID;TZID=Europe/Paris:20261201T100000",
+            "DTSTART;TZID=Europe/Paris:20261201T100000", "DURATION:PT1H", "SUMMARY:Cours", "DESCRIPTION:Salle B", "END:VEVENT"],
+        ["BEGIN:VEVENT", "UID:x@g", "DTSTART;TZID=Europe/Paris:20261201T100000", "DURATION:PT1H",
+            "RRULE:FREQ=WEEKLY;COUNT=3", "SUMMARY:Cours", "END:VEVENT"]
+    ]);
+    assert.deepEqual(result, { imported: 2, duplicates: 0, skipped: 0, simplified: 0 });
+
+    const month = await json(`/calendars/${calendar.id}/month?date=2026-12-01&timeZone=Europe/Paris`);
+    assert.deepEqual(month.data.events.map(event => [event.start, event.description, Boolean(event.recurrence)]), [
+        ["2026-12-01T09:00:00.000Z", "Salle B", false],
+        ["2026-12-08T09:00:00.000Z", null, true],
+        ["2026-12-15T09:00:00.000Z", null, true]
+    ]);
+});
+
+test("import : une série n'est pas le doublon d'un rendez-vous ponctuel au même horaire", async t => {
+    const { rawFetch, createEvent, json, calendar } = await fixture(t);
+    await createEvent({ start: "2026-12-01T09:00:00Z", duration: 60, title: "Cours" });
+    const result = await importText(rawFetch, calendar.id, [["BEGIN:VEVENT", "DTSTART;TZID=Europe/Paris:20261201T100000",
+        "DURATION:PT1H", "RRULE:FREQ=WEEKLY;COUNT=2", "SUMMARY:Cours", "END:VEVENT"]]);
+    assert.deepEqual(result, { imported: 1, duplicates: 0, skipped: 0, simplified: 0 });
+    const month = await json(`/calendars/${calendar.id}/month?date=2026-12-01&timeZone=Europe/Paris`);
+    assert.equal(month.data.events.length, 3);
+});
+
+test("import : un COUNT énorme reste rapide, et un agenda interdit est refusé avant la lecture", async t => {
+    const { rawFetch, json, calendar } = await fixture(t);
+    const huge = index => ["BEGIN:VEVENT", "DTSTART:20261231T090000Z", "DURATION:PT1H",
+        `RRULE:FREQ=${index % 2 ? "MONTHLY" : "DAILY"};COUNT=99999`, `SUMMARY:X${index}`, "END:VEVENT"];
+
+    let begin = Date.now();
+    const denied = await importText(rawFetch, 999999, Array.from({ length: 2000 }, (_, index) => huge(index)));
+    assert.match(denied.error, /introuvable/);
+    assert.ok(Date.now() - begin < 1000, `refus trop lent : ${Date.now() - begin} ms`);
+
+    begin = Date.now();
+    const result = await importText(rawFetch, calendar.id, Array.from({ length: 200 }, (_, index) => huge(index)));
+    assert.ok(Date.now() - begin < 3000, `import trop lent : ${Date.now() - begin} ms`);
+    assert.deepEqual(result, { imported: 200, duplicates: 0, skipped: 0, simplified: 0 });
+
+    // 99 999 jours après le 31/12/2026 : 2300 ; tous les 31 du mois : la date est au-delà de l'an 9999, donc sans fin
+    const week = await json(`/calendars/${calendar.id}/week?date=2026-12-31&timeZone=Europe/Paris`);
+    const byTitle = Object.fromEntries(week.data.events.map(event => [event.title, event.recurrence.until]));
+    assert.equal(byTitle.X0, "2300-10-14");
+    assert.equal(byTitle.X1, null);
+});
+
+test("import : UNTIL avant DTSTART garde une occurrence, INTERVAL trop grand devient un rendez-vous simple", async t => {
+    const { rawFetch, json, calendar } = await fixture(t);
+    const result = await importText(rawFetch, calendar.id, [
+        ["BEGIN:VEVENT", "DTSTART;TZID=Europe/Paris:20261201T100000", "DURATION:PT1H",
+            "RRULE:FREQ=DAILY;UNTIL=20261201T000000Z", "SUMMARY:Une fois", "END:VEVENT"],
+        ["BEGIN:VEVENT", "DTSTART;TZID=Europe/Paris:20261202T100000", "DURATION:PT1H",
+            "RRULE:FREQ=DAILY;INTERVAL=1000", "SUMMARY:Intervalle", "END:VEVENT"]
+    ]);
+    assert.deepEqual(result, { imported: 2, duplicates: 0, skipped: 0, simplified: 1 });
+    const week = await json(`/calendars/${calendar.id}/week?date=2026-12-01&timeZone=Europe/Paris`);
+    assert.deepEqual(week.data.events.map(event => event.title), ["Une fois", "Intervalle"]);
+});
+
+test("import : une occurrence modifiée est rattachée à la bonne série quand deux séries partagent un UID", async t => {
+    const { rawFetch, json, calendar } = await fixture(t);
+    const result = await importText(rawFetch, calendar.id, [
+        ["BEGIN:VEVENT", "UID:s@g", "DTSTART;TZID=Europe/Paris:20261201T100000", "DURATION:PT1H",
+            "RRULE:FREQ=WEEKLY;UNTIL=20261208T235959Z", "SUMMARY:Cours", "END:VEVENT"],
+        ["BEGIN:VEVENT", "UID:s@g", "DTSTART;TZID=Europe/Paris:20261215T110000", "DURATION:PT1H",
+            "RRULE:FREQ=WEEKLY;COUNT=2", "SUMMARY:Cours", "END:VEVENT"],
+        ["BEGIN:VEVENT", "UID:s@g", "RECURRENCE-ID;TZID=Europe/Paris:20261208T100000",
+            "DTSTART;TZID=Europe/Paris:20261209T100000", "DURATION:PT1H", "SUMMARY:Cours", "END:VEVENT"]
+    ]);
+    assert.equal(result.simplified, 0);
+    const month = await json(`/calendars/${calendar.id}/month?date=2026-12-01&timeZone=Europe/Paris`);
+    assert.deepEqual(month.data.events.map(event => event.start), [
+        "2026-12-01T09:00:00.000Z", "2026-12-09T09:00:00.000Z", "2026-12-15T10:00:00.000Z", "2026-12-22T10:00:00.000Z"
+    ]);
+});
+
+test("modifier la série depuis une occurrence la décale en heure locale, même à travers un changement d'heure", async t => {
+    const { createEvent, updateEvent, json, calendar } = await fixture(t);
+    // Tous les samedis à 10h depuis le 27/03/2027 ; le passage à l'heure d'été est le 28/03
+    const { data: event } = await createEvent({ ...weeklyCourse, start: "2027-03-27T09:00:00Z" });
+
+    // On déplace l'occurrence du samedi 03/04 (10h) au dimanche 04/04 à 10h, pour toute la série
+    const { data } = await updateEvent(event.id, {
+        start: "2027-04-04T08:00:00Z", occurrenceStart: "2027-04-03T08:00:00.000Z"
+    });
+    assert.equal(data.start, "2027-03-28T08:00:00.000Z");
+
+    const week = await json(`/calendars/${calendar.id}/week?date=2027-04-05&timeZone=Europe/Paris`);
+    assert.deepEqual(week.data.events.map(item => item.start), ["2027-04-11T08:00:00.000Z"]);
+
+    // occurrenceStart sans start, ou sur un rdv qui ne se répète pas : refusé
+    assert.equal((await updateEvent(event.id, { occurrenceStart: "2027-04-03T08:00:00Z" })).response.status, 400);
+    const { data: single } = await createEvent({ start: "2027-04-01T08:00:00Z", duration: 30, title: "Unique" });
+    const refused = await updateEvent(single.id, { start: "2027-04-02T08:00:00Z", occurrenceStart: "2027-04-01T08:00:00Z" });
+    assert.equal(refused.response.status, 400);
+});
+
+test("une série dont il ne reste aucune occurrence est supprimée, pas laissée invisible", async t => {
+    const { createEvent, updateEvent, updateOccurrence, deleteOccurrence, database } = await fixture(t);
+    const count = () => database.prepare("SELECT COUNT(*) AS count FROM event").get().count;
+
+    // « Celle-ci et les suivantes » sur la 2e occurrence alors que la 1re est déjà supprimée
+    const { data: first } = await createEvent(weeklyCourse);
+    await deleteOccurrence(first.id, "2026-12-01T09:00:00.000Z");
+    const shortened = await updateEvent(first.id, { recurrence: { ...weeklyCourse.recurrence, until: "2026-12-07" } });
+    assert.equal(shortened.data.deleted, true);
+    assert.equal(count(), 0);
+
+    // Série avec une fin dont on modifie chaque occurrence à part : il ne reste que les rdv séparés
+    const { data: second } = await createEvent({ ...weeklyCourse, recurrence: { ...weeklyCourse.recurrence, until: "2026-12-08" } });
+    await updateOccurrence(second.id, "2026-12-01T09:00:00.000Z", { title: "A" });
+    await updateOccurrence(second.id, "2026-12-08T09:00:00.000Z", { title: "B" });
+    assert.deepEqual(database.prepare("SELECT title FROM event ORDER BY start").all().map(row => row.title), ["A", "B"]);
+});
+
+test("enregistrer une occurrence sans rien changer la laisse dans sa série", async t => {
+    const { createEvent, updateOccurrence, updateEvent, week, database } = await fixture(t);
+    const { data: event } = await createEvent(weeklyCourse);
+
+    const { response, data } = await updateOccurrence(event.id, "2026-12-08T09:00:00.000Z", {
+        start: "2026-12-08T09:00:00Z", duration: 90, title: "Cours", description: null, reminderTime: null
+    });
+    assert.equal(response.status, 200);
+    assert.equal(data.id, event.id);
+    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM eventException").get().count, 0);
+
+    await updateEvent(event.id, { title: "Maths" });
+    assert.deepEqual(weekStarts(await week("2026-12-08")), ["Maths 2026-12-08T09:00:00.000Z"]);
+});
+
+test("un PATCH partiel de la répétition garde les autres champs", async t => {
+    const { createEvent, updateEvent } = await fixture(t);
+    const { data: event } = await createEvent({
+        ...weeklyCourse, recurrence: { frequency: "semaine", interval: 2, timeZone: "America/New_York" }
+    });
+    const { data } = await updateEvent(event.id, { recurrence: { until: "2027-06-30" } });
+    assert.deepEqual(data.recurrence, {
+        frequency: "semaine", interval: 2, until: "2027-06-30", timeZone: "America/New_York"
+    });
+});
+
+test("une répétition invalide ajoutée à la main en base n'empêche pas de lire l'agenda", async t => {
+    const { createEvent, week, database } = await fixture(t);
+    const { data: event } = await createEvent({ start: "2026-12-08T09:00:00Z", duration: 30, title: "RDV" });
+    database.prepare(`
+        INSERT INTO frequency2Event (frequency_id, event_id, repeat_interval, time_zone)
+        SELECT id, ?, 1, 'UTC' FROM frequency WHERE label = 'seconde'
+    `).run(event.id);
+
+    const { response, data } = await week("2026-12-08");
+    assert.equal(response.status, 200);
+    assert.deepEqual(data.events.map(item => [item.title, item.recurrence]), [["RDV", null]]);
+});

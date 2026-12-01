@@ -72,7 +72,12 @@ export function untilInstant({ until, timeZone }) {
  * @returns {?{ frequency: string, interval: number, until: ?string, timeZone: string }}
  */
 export function recurrenceFromRow(row) {
-    if (!row || !row.frequency) return null;
+    // Une ligne ajoutée à la main avec une fréquence non gérée (seconde, minute, heure) ou un intervalle
+    // invalide est ignorée, pour ne pas rendre tout l'agenda illisible
+    if (!row || !isFrequency(row.frequency) || !Number.isSafeInteger(row.repeat_interval)
+        || row.repeat_interval < 1 || row.repeat_interval > MAX_INTERVAL) {
+        return null;
+    }
 
     const timeZone = isValidTimeZone(row.time_zone) ? row.time_zone : "UTC";
     return {
@@ -168,11 +173,30 @@ export function expandOccurrences(event, periodStart, periodEnd) {
  * @returns {?string} Date de la dernière occurrence, ou null si count est trop grand
  */
 export function lastOccurrenceDate(start, { frequency, interval, timeZone }, count) {
+    if (!Number.isSafeInteger(count) || count < 1) return null;
     const first = firstOccurrence(start, timeZone);
+    // Au-delà de l'an 9999, la date ne s'écrit plus en AAAA-MM-JJ : autant dire « sans fin »
+    const dateOrEndless = (year, month, day) => year > 9999 ? null : DateTime.utc(year, month, day).toISODate();
+
+    // Jours et semaines : aucune date n'est sautée, on calcule directement
+    if (frequency === "jour" || frequency === "semaine") {
+        const last = first.plus({ [UNITS[frequency]]: (count - 1) * interval });
+        return dateOrEndless(last.year, last.month, last.day);
+    }
+
+    // Mois et années : on saute les mois sans ce jour (31, 29 février…). On compte sur des entiers,
+    // sans Luxon, pour qu'un COUNT énorme reste rapide. Le mois de départ revient au plus tous les
+    // 12 pas et un 29 février au plus tous les 8 ans : on ne peut pas boucler sans fin.
+    if (count > 100000) return null;
+    const monthsPerStep = frequency === "mois" ? interval : interval * 12;
+    const daysInMonth = (year, month) => new Date(Date.UTC(year, month, 0)).getUTCDate();
     let found = 0;
-    for (let step = 0; step < MAX_OCCURRENCES * 10; step++) {
-        const occurrence = occurrenceAt(first, frequency, step * interval);
-        if (occurrence && ++found === count) return occurrence.toISODate();
+    for (let step = 0; step < count * 12 + 400; step++) {
+        const months = first.month - 1 + step * monthsPerStep;
+        const year = first.year + Math.floor(months / 12);
+        const month = months % 12 + 1;
+        if (year > 9999) return null;
+        if (daysInMonth(year, month) >= first.day && ++found === count) return dateOrEndless(year, month, first.day);
     }
     return null;
 }
@@ -205,7 +229,7 @@ export function hasRemainingOccurrences(event) {
  * Recalcule les occurrences retirées quand la série est modifiée.
  * Si seul le début change (même fréquence, intervalle et fuseau), chaque exception suit son
  * occurrence : la 3e occurrence retirée reste la 3e, à sa nouvelle date. Si la règle change,
- * les anciennes dates ne correspondent plus à rien et les exceptions sont abandonnées.
+ * on garde les exceptions qui tombent encore sur une occurrence, et on abandonne les autres.
  * @param {{ start: string, recurrence: ?Object }} before Série avant modification
  * @param {{ start: string, recurrence: ?Object }} after Série après modification
  * @param {string[]} exceptions Débuts (ISO UTC) des occurrences retirées
@@ -214,9 +238,12 @@ export function hasRemainingOccurrences(event) {
 export function remapExceptions(before, after, exceptions) {
     const previous = before.recurrence;
     const next = after.recurrence;
-    if (!previous || !next || previous.frequency !== next.frequency
-        || previous.interval !== next.interval || previous.timeZone !== next.timeZone) {
-        return [];
+    if (!previous || !next) return [];
+    // Nouvelle règle : on garde seulement les exceptions qui sont encore des occurrences de la série.
+    // Sinon une occurrence modifiée à part réapparaîtrait en double.
+    if (previous.frequency !== next.frequency || previous.interval !== next.interval
+        || previous.timeZone !== next.timeZone) {
+        return exceptions.filter(exception => isOccurrence({ ...after, exceptions: [] }, exception));
     }
     if (before.start === after.start) return exceptions;
 
@@ -231,3 +258,25 @@ export function remapExceptions(before, after, exceptions) {
         return moved ? [moved.toUTC().toISO()] : [];
     });
 }
+
+/**
+ * Nouveau début d'une série quand on la modifie depuis une de ses occurrences.
+ * Le calcul se fait en heure locale dans le fuseau de la série : déplacer l'occurrence de mars au
+ * lendemain à 10h donne une série le lendemain à 10h, même si un changement d'heure les sépare
+ * (un écart en millisecondes la décalerait d'une heure).
+ * @param {string} seriesStart Début actuel de la série (ISO UTC)
+ * @param {string} timeZone Fuseau de la série
+ * @param {string} from Début d'origine de l'occurrence modifiée (ISO UTC)
+ * @param {string} to Nouveau début de cette occurrence (ISO UTC)
+ * @returns {string} Nouveau début de la série (ISO UTC)
+ */
+export function shiftSeriesStart(seriesStart, timeZone, from, to) {
+    const series = firstOccurrence(seriesStart, timeZone);
+    const before = firstOccurrence(from, timeZone);
+    const after = firstOccurrence(to, timeZone);
+    const days = Math.round(after.startOf("day").diff(before.startOf("day"), "days").days);
+    return series.plus({ days })
+        .set({ hour: after.hour, minute: after.minute, second: after.second, millisecond: after.millisecond })
+        .toUTC().toISO();
+}
+

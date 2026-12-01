@@ -1,5 +1,5 @@
 import { DateTime, Duration } from "luxon";
-import { lastOccurrenceDate, untilInstant } from "../recurrence/recurrence.js";
+import { MAX_INTERVAL, lastOccurrenceDate, untilInstant } from "../recurrence/recurrence.js";
 
 /*
  * Conversion entre nos rendez-vous et le format iCalendar (RFC 5545).
@@ -204,7 +204,7 @@ function parseRule(value, start) {
 
     const frequency = FREQUENCIES_BY_RRULE[parts.FREQ];
     const interval = parts.INTERVAL === undefined ? 1 : Number(parts.INTERVAL);
-    if (!frequency || !Number.isSafeInteger(interval) || interval < 1) return null;
+    if (!frequency || !Number.isSafeInteger(interval) || interval < 1 || interval > MAX_INTERVAL) return null;
 
     const local = start.date;
     const sameAsStart = {
@@ -227,11 +227,13 @@ function parseRule(value, start) {
         const occurrenceThatDay = untilLocal.set({ hour: local.hour, minute: local.minute, second: local.second });
         recurrence.until = (until.allDay || occurrenceThatDay <= untilLocal ? untilLocal : untilLocal.minus({ days: 1 }))
             .toISODate();
+        // La RFC compte toujours DTSTART comme première occurrence, même si UNTIL est avant
+        if (recurrence.until < local.toISODate()) recurrence.until = local.toISODate();
     } else if (parts.COUNT) {
         const count = Number(parts.COUNT);
         if (!Number.isSafeInteger(count) || count < 1) return null;
+        // null : la dernière occurrence tombe après l'an 9999, la série est gardée sans fin
         recurrence.until = lastOccurrenceDate(start.date.toUTC().toISO(), recurrence, count);
-        if (!recurrence.until) return null;
     }
     return recurrence;
 }
@@ -329,11 +331,12 @@ function toEvent(properties, alarms, defaultZone) {
  * @returns {{ events: { start: string, duration: number, title: string, description: ?string,
  * reminderTime: ?number, recurrence: ?Object }[], meta: { uid: ?string, recurrenceId: ?string,
  * exceptions: string[] }[], skipped: number, simplified: number } | null}
- * null si ce n'est pas un fichier iCalendar. meta[i] accompagne events[i] : UID du VEVENT, occurrence
+ * null si ce n'est pas un fichier iCalendar. tooMany vaut true si le fichier a plus de maxEvents VEVENT
+ * (la lecture s'arrête alors). meta[i] accompagne events[i] : UID du VEVENT, occurrence
  * qu'il remplace (RECURRENCE-ID) et occurrences retirées (EXDATE). simplified compte les répétitions
  * reprises incomplètement.
  */
-export function parseIcs(text, defaultZone = "Europe/Paris") {
+export function parseIcs(text, defaultZone = "Europe/Paris", maxEvents = Infinity) {
     const lines = unfoldLines(text);
     if (!lines.some(line => line.trim().toUpperCase() === "BEGIN:VCALENDAR")) return null;
 
@@ -367,6 +370,8 @@ export function parseIcs(text, defaultZone = "Europe/Paris") {
             if (component === "VEVENT" && properties) {
                 const result = toEvent(properties, alarms, defaultZone);
                 if (result) {
+                    // On s'arrête dès que le fichier dépasse la limite, sans lire la suite
+                    if (events.length >= maxEvents) return { events, meta, skipped, simplified, tooMany: true };
                     events.push(result.event);
                     meta.push(result.meta);
                     if (result.simplified) simplified++;

@@ -689,13 +689,12 @@ async function submitEvent(submit) {
             return;
         }
 
-        // Toute la série est décalée du même écart que l'occurrence modifiée.
-        // Si la répétition est retirée, on garde le rdv à la date de l'occurrence modifiée.
-        const seriesStart = editedEvent?.seriesStart && recurrence
-            ? new Date(new Date(editedEvent.seriesStart).getTime() + (start - new Date(editedEvent.start)))
-            : start;
         if (editedEvent) url = `${eventsUrl}/${editedEvent.id}`;
-        body = { ...fields, start: seriesStart.toISOString(), recurrence };
+        body = { ...fields, recurrence };
+        // Toute la série est modifiée depuis cette occurrence : le serveur décale la série comme
+        // l'occurrence, en heure locale (un écart en millisecondes se tromperait d'une heure si un
+        // changement d'heure les sépare). Si la répétition est retirée, le rdv garde la date choisie.
+        if (editedEvent?.seriesStart && recurrence) body.occurrenceStart = editedEvent.start;
     }
 
     submitButton.disabled = true;

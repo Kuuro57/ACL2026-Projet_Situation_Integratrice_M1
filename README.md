@@ -164,7 +164,11 @@ La réponse contient `id`, `calendarId`, `start`, `duration`, `title`, `descript
 
 Comme dans Google Agenda et la RFC 5545, « tous les mois le 31 » saute les mois qui n'ont pas de 31, et « tous les ans le 29 février » saute les années non bissextiles. Un rendez-vous ne peut pas durer plus longtemps que l'écart entre deux occurrences (`400`).
 
-Une modification (`PATCH`) ou une suppression (`DELETE`) sur `/events/:eventId` s'applique à toute la série. Pour arrêter une série à partir d'une occurrence (« cette occurrence et les suivantes » dans l'interface), on change son `until` pour la veille de cette occurrence.
+Une modification (`PATCH`) ou une suppression (`DELETE`) sur `/events/:eventId` s'applique à toute la série. Pour arrêter une série à partir d'une occurrence (« cette occurrence et les suivantes » dans l'interface), on change son `until` pour la veille de cette occurrence. Une `recurrence` envoyée en partie (par exemple `{"until":"2027-06-30"}`) garde les autres champs de la série.
+
+Pour modifier toute la série depuis une de ses occurrences, envoyer `occurrenceStart` (début d'origine de l'occurrence) avec `start` (son nouveau début) : le serveur décale la série du même nombre de jours et lui donne la nouvelle heure locale, ce qui reste juste à travers un changement d'heure.
+
+Si une modification ne laisse plus aucune occurrence (par exemple `until` avant la seule occurrence restante), le rendez-vous est supprimé et la réponse contient `"deleted": true`.
 
 Pour une seule occurrence, `:occurrenceStart` est son début en ISO (le `start` renvoyé par la période, par exemple `2026-12-08T09:00:00.000Z`, à encoder dans l'URL) :
 

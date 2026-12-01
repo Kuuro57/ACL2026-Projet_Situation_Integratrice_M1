@@ -3,7 +3,7 @@ import { DateTime } from "luxon";
 import { parseIcs, toIcs } from "../ics/ics.js";
 import {
     DEFAULT_TIME_ZONE, MAX_INTERVAL, hasRemainingOccurrences, isFrequency, isOccurrence, isValidTimeZone,
-    localDate, minimumGapMinutes, remapExceptions
+    localDate, minimumGapMinutes, remapExceptions, shiftSeriesStart
 } from "../recurrence/recurrence.js";
 
 const editableFields = new Set(["start", "duration", "title", "description", "reminderTime", "recurrence"]);
@@ -104,7 +104,8 @@ function checkRecurrence({ start, duration, recurrence }) {
     if (!recurrence) {
         return;
     }
-    if (duration > minimumGapMinutes(recurrence)) {
+    // Une heure de marge : une journée entière dure 25 h le jour du passage à l'heure d'hiver
+    if (duration > minimumGapMinutes(recurrence) + 60) {
         throw invalidInput("Le rendez-vous dure plus longtemps que l'écart entre deux répétitions.");
     }
     if (recurrence.until && recurrence.until < localDate(start, recurrence.timeZone)) {
@@ -247,25 +248,66 @@ export class EventService {
     }
 
     // PATCH garde les champs déjà enregistrés quand ils ne sont pas envoyés dans le body.
+    // occurrenceStart (facultatif) : on modifie toute la série depuis cette occurrence, et start est
+    // alors son nouveau début. Le serveur en déduit le début de la série, en heure locale.
     update(userId, calendarId, eventId, data) {
         this.requireUser(userId);
         const calendar = parseId(calendarId);
         const id = parseId(eventId);
-        const changes = validateData(data, true);
+        let anchor = null;
+        if (data && typeof data === "object" && !Array.isArray(data) && Object.hasOwn(data, "occurrenceStart")) {
+            const { occurrenceStart, ...fields } = data;
+            if (!Object.hasOwn(fields, "start")) {
+                throw invalidInput("occurrenceStart s'utilise avec start, le nouveau début de cette occurrence.");
+            }
+            anchor = normalizeStart(occurrenceStart);
+            data = fields;
+        }
+        // Une répétition envoyée en partie est complétée avec celle de la série, donc validée plus bas
+        let partialRecurrence = null;
+        if (data && typeof data === "object" && data.recurrence && typeof data.recurrence === "object"
+            && !Array.isArray(data.recurrence)) {
+            ({ recurrence: partialRecurrence, ...data } = data);
+        }
+        const changes = partialRecurrence && Object.keys(data).length === 0 ? {} : validateData(data, true);
 
         return this.eventRepository.transaction(() => {
             this.requireCalendarWrite(userId, calendar);
             const current = this.requireEventWrite(userId, calendar, id);
             const linkedCalendars = this.eventRepository.findLinkedCalendarAccess(id, userId);
+
+            if (anchor) {
+                if (!current.recurrence) throw invalidInput("Ce rendez-vous ne se répète pas.");
+                changes.start = shiftSeriesStart(current.start, current.recurrence.timeZone, anchor, changes.start);
+            }
+            // Les champs absents de la répétition gardent leur valeur actuelle
+            if (partialRecurrence) {
+                changes.recurrence = parseRecurrence({ ...current.recurrence, ...partialRecurrence });
+            }
+
             // Les règles de répétition dépendent aussi du début et de la durée déjà enregistrés
             const merged = { ...current, ...changes };
             checkRecurrence(merged);
             const updated = this.eventRepository.update(calendar, id, merged);
 
             // Les occurrences déjà retirées suivent la série si elle est décalée
-            const exceptions = this.eventRepository.findExceptions(id);
+            let exceptions = this.eventRepository.findExceptions(id);
             if (exceptions.length > 0) {
-                this.eventRepository.setExceptions(id, remapExceptions(current, updated, exceptions));
+                exceptions = remapExceptions(current, updated, exceptions);
+                this.eventRepository.setExceptions(id, exceptions);
+            }
+
+            // Plus aucune occurrence (ex. « celle-ci et les suivantes » alors que les précédentes sont
+            // déjà retirées) : on supprime la série au lieu de la laisser invisible en base
+            if (!hasRemainingOccurrences({ ...updated, exceptions })) {
+                this.eventRepository.delete(calendar, id);
+                for (const linkedCalendar of linkedCalendars) {
+                    this.activityService.record(
+                        userId, linkedCalendar.calendarId, "event_deleted",
+                        `Rendez-vous supprimé : ${current.title}`, { event: current }, id
+                    );
+                }
+                return { ...updated, deleted: true };
             }
             // Le formulaire renvoie tous les champs : on ne garde que ceux qui ont vraiment changé
             const changedFields = Object.fromEntries(Object.keys(changes)
@@ -350,15 +392,26 @@ export class EventService {
         }
 
         return this.eventRepository.transaction(() => {
-            const { series, linkedCalendars } = this.requireOccurrence(userId, calendar, id, occurrence);
+            const { series, exceptions, linkedCalendars } = this.requireOccurrence(userId, calendar, id, occurrence);
             const { start, duration, title, description, reminderTime } = series;
             const detached = { start, duration, title, description, reminderTime, ...changes, recurrence: null };
             if (!Object.hasOwn(changes, "start")) detached.start = occurrence;
+
+            // Rien n'a changé : l'occurrence reste dans sa série (elle suivra ses prochaines modifications)
+            const unchanged = ["duration", "title", "description", "reminderTime"]
+                .every(field => detached[field] === series[field]) && detached.start === occurrence;
+            if (unchanged) {
+                return { ...series, start: occurrence, seriesStart: series.start };
+            }
 
             this.eventRepository.addException(id, occurrence);
             const created = this.eventRepository.create(calendar, detached);
             for (const linkedCalendar of linkedCalendars) {
                 this.eventRepository.linkToCalendar(created.id, linkedCalendar.calendarId);
+            }
+            // C'était la dernière occurrence d'une série qui a une fin : la série n'a plus lieu d'être
+            if (!hasRemainingOccurrences({ ...series, exceptions: [...exceptions, occurrence] })) {
+                this.eventRepository.delete(calendar, id);
             }
 
             for (const linkedCalendar of linkedCalendars) {
@@ -440,13 +493,16 @@ export class EventService {
             throw invalidInput("Le fichier .ics est vide.");
         }
 
+        // Les droits sont vérifiés avant de lire le fichier : sa lecture coûte du temps de calcul
+        this.eventRepository.transaction(() => this.requireCalendarWrite(userId, id));
+
         // Un fuseau inconnu envoyé par le client ne doit pas faire rejeter tout le fichier
         const zone = typeof timeZone === "string" && DateTime.now().setZone(timeZone).isValid ? timeZone : undefined;
-        const parsed = parseIcs(text, zone);
+        const parsed = parseIcs(text, zone, MAX_IMPORTED_EVENTS);
         if (!parsed) {
             throw invalidInput("Le fichier n'est pas un fichier iCalendar (.ics) valide.");
         }
-        if (parsed.events.length > MAX_IMPORTED_EVENTS) {
+        if (parsed.tooMany) {
             throw invalidInput(`Le fichier contient trop de rendez-vous (${MAX_IMPORTED_EVENTS} au maximum).`);
         }
 
@@ -463,7 +519,12 @@ export class EventService {
             }
         });
 
-        const keyOf = event => `${event.start}|${event.duration}|${event.title}`;
+        // La répétition fait partie de la clé : une série n'est pas le doublon d'un RDV ponctuel au même
+        // horaire (ni de l'occurrence modifiée de sa propre première date)
+        const keyOf = ({ start, duration, title, recurrence }) => JSON.stringify([
+            start, duration, title,
+            recurrence && [recurrence.frequency, recurrence.interval, recurrence.until, recurrence.timeZone]
+        ]);
         return this.eventRepository.transaction(() => {
             this.requireCalendarWrite(userId, id);
             const existing = new Map(this.eventRepository.findAllByCalendar(id).map(event => [keyOf(event), event]));
@@ -472,7 +533,8 @@ export class EventService {
             let duplicates = 0;
             let simplified = parsed.simplified;
             const importedEvents = [];
-            // UID du fichier -> id de la série chez nous, pour y rattacher les occurrences modifiées
+            // UID du fichier -> séries chez nous, pour y rattacher les occurrences modifiées.
+            // Un même UID peut désigner plusieurs séries (série coupée en deux dans Google).
             const seriesByUid = new Map();
             const replacedOccurrences = [];
 
@@ -495,7 +557,7 @@ export class EventService {
 
                 if (target.recurrence) {
                     for (const exception of meta.exceptions) this.eventRepository.addException(target.id, exception);
-                    if (meta.uid) seriesByUid.set(meta.uid, target.id);
+                    if (meta.uid) seriesByUid.set(meta.uid, [...seriesByUid.get(meta.uid) ?? [], target]);
                 }
                 if (meta.recurrenceId) replacedOccurrences.push(meta);
             }
@@ -503,8 +565,8 @@ export class EventService {
             // Une occurrence modifiée est importée comme un RDV séparé : on la retire de sa série.
             // Sans sa série dans le fichier, elle reste un RDV séparé et la série n'est pas touchée.
             for (const { uid, recurrenceId } of replacedOccurrences) {
-                const seriesId = seriesByUid.get(uid);
-                if (seriesId) this.eventRepository.addException(seriesId, recurrenceId);
+                const series = (seriesByUid.get(uid) ?? []).find(candidate => isOccurrence(candidate, recurrenceId));
+                if (series) this.eventRepository.addException(series.id, recurrenceId);
                 else simplified++;
             }
 
