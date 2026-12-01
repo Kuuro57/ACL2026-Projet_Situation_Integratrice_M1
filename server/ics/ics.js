@@ -1,5 +1,5 @@
 import { DateTime, Duration } from "luxon";
-import { MAX_INTERVAL, lastOccurrenceDate, untilInstant } from "../recurrence/recurrence.js";
+import { MAX_INTERVAL, isValidTimeZone, lastOccurrenceDate, untilInstant } from "../recurrence/recurrence.js";
 
 /*
  * Conversion entre nos rendez-vous et le format iCalendar (RFC 5545).
@@ -172,8 +172,21 @@ function parseLine(line) {
  * Lit une date iCalendar : 20261126T093000Z (UTC), 20261126T093000 avec ou sans TZID, ou 20261126 (journée)
  * @returns {{ date: DateTime, allDay: boolean, zone: string } | null} zone : fuseau utilisé (UTC pour un Z)
  */
+// TZID -> fuseau IANA utilisable. Un décalage fixe (« UTC+1 ») devient Etc/GMT-1 (signe inversé
+// dans la base IANA). Un fuseau inconnu (ex. Windows « Romance Standard Time ») donne le fuseau par défaut.
+function knownZone(tzid, defaultZone) {
+    if (!tzid) return defaultZone;
+    if (isValidTimeZone(tzid)) return tzid;
+    const zone = DateTime.now().setZone(tzid);
+    if (zone.isValid && zone.zone.isUniversal && zone.offset % 60 === 0) {
+        const hours = zone.offset / 60;
+        return hours === 0 ? "UTC" : `Etc/GMT${hours > 0 ? "-" : "+"}${Math.abs(hours)}`;
+    }
+    return defaultZone;
+}
+
 function parseDate(property, defaultZone) {
-    const value = property.value.trim();
+    const value = property.value.trim().toUpperCase();
     const dateOnly = value.match(/^(\d{4})(\d{2})(\d{2})$/);
     const dateTime = value.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/);
     if (!dateOnly && !dateTime) return null;
@@ -181,10 +194,7 @@ function parseDate(property, defaultZone) {
     const parts = (dateOnly ?? dateTime).slice(1, dateOnly ? 4 : 7).map(Number);
     const [year, month, day, hour = 0, minute = 0, second = 0] = parts;
     // Une heure sans Z ni TZID est une heure « flottante » : on la lit dans le fuseau de l'utilisateur
-    // Outlook écrit parfois des fuseaux Windows (« Romance Standard Time ») : on retombe alors sur le fuseau par défaut
-    const tzid = property.params.TZID;
-    const knownZone = tzid && DateTime.now().setZone(tzid).isValid ? tzid : defaultZone;
-    const zone = dateTime?.[7] === "Z" ? "UTC" : knownZone;
+    const zone = dateTime?.[7] === "Z" ? "UTC" : knownZone(property.params.TZID, defaultZone);
     const date = DateTime.fromObject({ year, month, day, hour, minute, second }, { zone });
 
     return date.isValid ? { date, allDay: Boolean(dateOnly), zone } : null;
@@ -198,6 +208,8 @@ function parseDate(property, defaultZone) {
 function parseRule(value, start) {
     const parts = {};
     for (const part of value.split(";")) {
+        // « FREQ=WEEKLY; » : un point-virgule final ne doit pas faire refuser la règle
+        if (!part.trim()) continue;
         const [key, ...rest] = part.split("=");
         parts[key.trim().toUpperCase()] = rest.join("=").trim().toUpperCase();
     }
@@ -262,8 +274,9 @@ function parseReminder(alarms) {
 
 // Début d'occurrence (ISO UTC) désigné par EXDATE ou RECURRENCE-ID. Une date seule (VALUE=DATE)
 // dans une série à heure fixe désigne l'occurrence de ce jour-là, à l'heure de la série.
-function parseOccurrenceDate(property, value, start, defaultZone) {
-    const date = parseDate({ value, params: property.params }, defaultZone);
+// Une date sans fuseau est lue dans le fuseau du début de la série, comme DTSTART.
+function parseOccurrenceDate(property, value, start) {
+    const date = parseDate({ value, params: property.params }, start.zone);
     if (!date) return null;
     if (!date.allDay || start.allDay) return date.date.toUTC().toISO();
 
@@ -301,12 +314,12 @@ function toEvent(properties, alarms, defaultZone) {
     // Une ligne EXDATE peut contenir plusieurs dates séparées par des virgules
     const exceptions = recurrence
         ? [...new Set((properties.EXDATE ?? []).flatMap(property => property.value.split(",")
-            .map(value => parseOccurrenceDate(property, value.trim(), start, defaultZone))
+            .map(value => parseOccurrenceDate(property, value.trim(), start))
             .filter(Boolean)))]
         : [];
     const recurrenceIdProperty = properties["RECURRENCE-ID"];
     const recurrenceId = recurrenceIdProperty
-        ? parseOccurrenceDate(recurrenceIdProperty, recurrenceIdProperty.value.trim(), start, defaultZone)
+        ? parseOccurrenceDate(recurrenceIdProperty, recurrenceIdProperty.value.trim(), start)
         : null;
 
     const description = properties.DESCRIPTION ? unescapeText(properties.DESCRIPTION.value).trim() : "";
@@ -357,6 +370,8 @@ export function parseIcs(text, defaultZone = "Europe/Paris", maxEvents = Infinit
             const component = property.value.trim().toUpperCase();
             stack.push(component);
             if (component === "VEVENT") {
+                // Un VEVENT précédent jamais fermé (END:VEVENT manquant) est compté comme ignoré
+                if (properties) skipped++;
                 properties = {};
                 alarms = [];
             } else if (component === "VALARM" && properties) {

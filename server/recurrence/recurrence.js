@@ -184,11 +184,18 @@ export function lastOccurrenceDate(start, { frequency, interval, timeZone }, cou
         return dateOrEndless(last.year, last.month, last.day);
     }
 
-    // Mois et années : on saute les mois sans ce jour (31, 29 février…). On compte sur des entiers,
-    // sans Luxon, pour qu'un COUNT énorme reste rapide. Le mois de départ revient au plus tous les
-    // 12 pas et un 29 février au plus tous les 8 ans : on ne peut pas boucler sans fin.
-    if (count > 100000) return null;
     const monthsPerStep = frequency === "mois" ? interval : interval * 12;
+    // Jour qui existe dans tous les mois (1 à 28), ou date annuelle autre que le 29 février :
+    // aucune date n'est sautée, on calcule directement
+    if (frequency === "mois" ? first.day <= 28 : !(first.month === 2 && first.day === 29)) {
+        const months = first.month - 1 + (count - 1) * monthsPerStep;
+        return dateOrEndless(first.year + Math.floor(months / 12), months % 12 + 1, first.day);
+    }
+
+    // 29, 30, 31 du mois ou 29 février : on saute les mois sans ce jour en comptant sur des entiers.
+    // Au-delà de 1000 occurrences (plus de 80 ans), la série est gardée sans fin pour rester rapide.
+    // Le mois de départ revient au plus tous les 12 pas et un 29 février au plus tous les 8 ans.
+    if (count > 1000) return null;
     const daysInMonth = (year, month) => new Date(Date.UTC(year, month, 0)).getUTCDate();
     let found = 0;
     for (let step = 0; step < count * 12 + 400; step++) {
@@ -222,7 +229,21 @@ export function isOccurrence(event, start) {
 export function hasRemainingOccurrences(event) {
     const last = event.recurrence && untilInstant(event.recurrence);
     if (!last) return true;
-    return expandOccurrences(event, event.start, last.plus({ milliseconds: 1 }).toUTC().toISO()).length > 0;
+
+    // On cherche la première occurrence non retirée, sans le plafond d'expandOccurrences : avec des
+    // milliers d'exceptions, ce plafond ferait croire la série vide et la supprimerait à tort.
+    // Chaque exception cache une occurrence, et un jour valide revient au moins tous les 8 pas.
+    const { frequency, interval, timeZone } = event.recurrence;
+    const first = firstOccurrence(event.start, timeZone);
+    const removed = new Set(event.exceptions ?? []);
+    for (let step = 0; step < (removed.size + 1) * 100; step++) {
+        const occurrence = occurrenceAt(first, frequency, step * interval);
+        if (!occurrence) continue;
+        if (occurrence > last) return false;
+        if (!removed.has(occurrence.toUTC().toISO())) return true;
+    }
+    // Dans le doute, on garde la série plutôt que de la supprimer
+    return true;
 }
 
 /**

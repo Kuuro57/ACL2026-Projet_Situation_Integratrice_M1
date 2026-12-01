@@ -278,7 +278,15 @@ export class EventService {
 
             if (anchor) {
                 if (!current.recurrence) throw invalidInput("Ce rendez-vous ne se répète pas.");
-                changes.start = shiftSeriesStart(current.start, current.recurrence.timeZone, anchor, changes.start);
+                // L'ancre doit être une occurrence encore présente (un onglet resté ouvert peut en montrer une
+                // déjà supprimée) : sinon toute la série serait décalée à partir d'une date qui n'existe pas
+                if (!isOccurrence({ ...current, exceptions: this.eventRepository.findExceptions(id) }, anchor)) {
+                    throw new ApplicationError("EVENT_NOT_FOUND", "Cette occurrence n'existe pas dans la série.");
+                }
+                // Répétition retirée : le rdv unique garde la date choisie pour l'occurrence
+                if (changes.recurrence !== null) {
+                    changes.start = shiftSeriesStart(current.start, current.recurrence.timeZone, anchor, changes.start);
+                }
             }
             // Les champs absents de la répétition gardent leur valeur actuelle
             if (partialRecurrence) {
@@ -565,7 +573,9 @@ export class EventService {
             // Une occurrence modifiée est importée comme un RDV séparé : on la retire de sa série.
             // Sans sa série dans le fichier, elle reste un RDV séparé et la série n'est pas touchée.
             for (const { uid, recurrenceId } of replacedOccurrences) {
-                const series = (seriesByUid.get(uid) ?? []).find(candidate => isOccurrence(candidate, recurrenceId));
+                // Sans les exceptions : au réimport, la série en base a déjà retiré cette occurrence
+                const series = (seriesByUid.get(uid) ?? [])
+                    .find(candidate => isOccurrence({ ...candidate, exceptions: [] }, recurrenceId));
                 if (series) this.eventRepository.addException(series.id, recurrenceId);
                 else simplified++;
             }

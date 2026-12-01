@@ -9,7 +9,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import Database from "better-sqlite3";
 import { createApp } from "../app.js";
-import { expandOccurrences } from "../recurrence/recurrence.js";
+import { expandOccurrences, hasRemainingOccurrences, lastOccurrenceDate } from "../recurrence/recurrence.js";
+import { parseIcs } from "../ics/ics.js";
 
 const secret = "test-only-secret-for-recurrence-regressions";
 const schema = readFileSync(new URL("../database/schema.sql", import.meta.url), "utf8");
@@ -656,3 +657,78 @@ test("une répétition invalide ajoutée à la main en base n'empêche pas de li
     assert.equal(response.status, 200);
     assert.deepEqual(data.events.map(item => [item.title, item.recurrence]), [["RDV", null]]);
 });
+
+// --- Non-régression : seconde relecture --------------------------------------------------------
+
+test("une série avec des milliers d'occurrences retirées n'est pas crue vide", () => {
+    const start = Date.parse("2026-01-01T09:00:00.000Z");
+    const exceptions = Array.from({ length: 2101 }, (_, index) => new Date(start + index * 86400000).toISOString());
+    const event = { start: "2026-01-01T09:00:00.000Z", duration: 60, exceptions,
+        recurrence: { frequency: "jour", interval: 1, until: "2032-12-31", timeZone: "UTC" } };
+    assert.equal(hasRemainingOccurrences(event), true);
+    assert.equal(hasRemainingOccurrences({ ...event, recurrence: { ...event.recurrence, until: "2031-10-02" } }), false);
+});
+
+test("COUNT mensuel est calculé directement, et reste rapide le 31", () => {
+    const monthly = { frequency: "mois", interval: 1, timeZone: "UTC" };
+    let begin = Date.now();
+    assert.equal(lastOccurrenceDate("2026-12-01T09:00:00.000Z", monthly, 100000), null); // après l'an 9999
+    assert.equal(lastOccurrenceDate("2026-12-01T09:00:00.000Z", monthly, 13), "2027-12-01");
+    for (let index = 0; index < 1000; index++) lastOccurrenceDate("2026-12-31T09:00:00.000Z", monthly, 1000);
+    assert.ok(Date.now() - begin < 3000, `trop lent : ${Date.now() - begin} ms`);
+    assert.equal(lastOccurrenceDate("2026-12-31T09:00:00.000Z", monthly, 2), "2027-01-31");
+    assert.equal(lastOccurrenceDate("2026-12-31T09:00:00.000Z", monthly, 1001), null);
+});
+
+test("parseIcs : minuscules, point-virgule final, décalage fixe, EXDATE sans fuseau, VEVENT non fermé", () => {
+    const parsed = parseIcs([
+        "BEGIN:VCALENDAR",
+        "BEGIN:VEVENT", "DTSTART:20261110t100000z", "DURATION:PT1H", "RRULE:FREQ=WEEKLY;", "SUMMARY:A", "END:VEVENT",
+        "BEGIN:VEVENT", "DTSTART;TZID=UTC+1:20261110T100000", "DURATION:PT1H", "RRULE:FREQ=DAILY", "SUMMARY:B", "END:VEVENT",
+        "BEGIN:VEVENT", "DTSTART;TZID=America/New_York:20261120T100000", "DURATION:PT1H", "RRULE:FREQ=DAILY",
+        "EXDATE:20261127T100000", "SUMMARY:C", "END:VEVENT",
+        "BEGIN:VEVENT", "DTSTART:20261110T100000Z", "SUMMARY:Jamais fermé",
+        "BEGIN:VEVENT", "DTSTART:20261111T100000Z", "DURATION:PT1H", "SUMMARY:D", "END:VEVENT",
+        "END:VCALENDAR"
+    ].join("\r\n"), "Europe/Paris");
+
+    assert.equal(parsed.skipped, 1);
+    assert.equal(parsed.simplified, 0);
+    const [a, b, c, d] = parsed.events;
+    assert.deepEqual([a.start, a.recurrence.frequency], ["2026-11-10T10:00:00.000Z", "semaine"]);
+    assert.deepEqual([b.start, b.recurrence.timeZone], ["2026-11-10T09:00:00.000Z", "Etc/GMT-1"]);
+    assert.deepEqual(parsed.meta[2].exceptions, ["2026-11-27T15:00:00.000Z"]);
+    assert.equal(c.recurrence.timeZone, "America/New_York");
+    assert.equal(d.title, "D");
+});
+
+test("réimporter un fichier avec une occurrence modifiée ne la compte pas comme simplifiée", async t => {
+    const { rawFetch, calendar } = await fixture(t);
+    const lines = [
+        ["BEGIN:VEVENT", "UID:r@g", "DTSTART;TZID=Europe/Paris:20261201T100000", "DURATION:PT1H",
+            "RRULE:FREQ=WEEKLY;COUNT=3", "SUMMARY:Cours", "END:VEVENT"],
+        ["BEGIN:VEVENT", "UID:r@g", "RECURRENCE-ID;TZID=Europe/Paris:20261208T100000",
+            "DTSTART;TZID=Europe/Paris:20261209T100000", "DURATION:PT1H", "SUMMARY:Cours", "END:VEVENT"]
+    ];
+    assert.deepEqual(await importText(rawFetch, calendar.id, lines), { imported: 2, duplicates: 0, skipped: 0, simplified: 0 });
+    assert.deepEqual(await importText(rawFetch, calendar.id, lines), { imported: 0, duplicates: 2, skipped: 0, simplified: 0 });
+});
+
+test("occurrenceStart doit être une occurrence présente ; sans répétition, la date choisie est gardée", async t => {
+    const { createEvent, updateEvent, deleteOccurrence } = await fixture(t);
+    const { data: event } = await createEvent(weeklyCourse);
+    await deleteOccurrence(event.id, "2026-12-08T09:00:00.000Z");
+
+    // Occurrence déjà supprimée (onglet resté ouvert), ou hors de la grille : refusé, série intacte
+    for (const occurrenceStart of ["2026-12-08T09:00:00.000Z", "2026-12-09T09:00:00.000Z"]) {
+        const { response } = await updateEvent(event.id, { start: "2026-12-08T10:00:00Z", occurrenceStart });
+        assert.equal(response.status, 404, occurrenceStart);
+    }
+
+    // « Toute la série » + « Ne se répète pas » depuis l'occurrence du 15 : le rdv unique reste le 15
+    const { data } = await updateEvent(event.id, {
+        start: "2026-12-15T13:00:00Z", occurrenceStart: "2026-12-15T09:00:00.000Z", recurrence: null
+    });
+    assert.deepEqual([data.start, data.recurrence], ["2026-12-15T13:00:00.000Z", null]);
+});
+

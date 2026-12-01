@@ -231,14 +231,25 @@ function layoutDay(events, dayStart, dayEnd) {
     return items;
 }
 
+// Position dans la colonne en heure murale (0 à 1440 minutes), comme les graduations.
+// Un jour de changement d'heure dure 23 h ou 25 h : un calcul en millisecondes décalerait les rdv.
+function minuteOfDay(time, dayEnd) {
+    if (time >= dayEnd.getTime()) return 24 * 60;
+    const date = new Date(time);
+    return date.getHours() * 60 + date.getMinutes();
+}
+
 // Bloc d'un rdv placé par layoutDay, l'heure affichée reste celle du rdv entier
 function renderEvent({ event, from, to, lane, lanes }, dayStart, dayEnd) {
     const start = new Date(event.start);
     const end = eventEnd(event);
+    const top = minuteOfDay(from, dayEnd);
+    // Au passage à l'heure d'été, un rdv de 1h30 à 3h30 « saute » l'heure manquante : on garde au moins 1 min
+    const bottom = Math.max(minuteOfDay(to, dayEnd), top + 1);
 
     const block = createElement("article", "event");
-    block.style.top = `${(from - dayStart) / (dayEnd - dayStart) * 100}%`;
-    block.style.height = `${(to - from) / (dayEnd - dayStart) * 100}%`;
+    block.style.top = `${top / (24 * 60) * 100}%`;
+    block.style.height = `${(bottom - top) / (24 * 60) * 100}%`;
     block.style.setProperty("--lane", lane);
     block.style.setProperty("--lanes", lanes);
     block.title = eventTooltip(event);
@@ -689,6 +700,11 @@ async function submitEvent(submit) {
             return;
         }
 
+        // Toute la série devient un rdv unique : les autres occurrences vont disparaître
+        if (editedEvent?.recurrence && !recurrence
+            && !confirm("Ce rendez-vous ne se répétera plus : toutes les autres occurrences seront supprimées. Continuer ?")) {
+            return;
+        }
         if (editedEvent) url = `${eventsUrl}/${editedEvent.id}`;
         body = { ...fields, recurrence };
         // Toute la série est modifiée depuis cette occurrence : le serveur décale la série comme

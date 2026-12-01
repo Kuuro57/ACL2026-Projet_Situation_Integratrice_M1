@@ -166,7 +166,7 @@ Comme dans Google Agenda et la RFC 5545, « tous les mois le 31 » saute les moi
 
 Une modification (`PATCH`) ou une suppression (`DELETE`) sur `/events/:eventId` s'applique à toute la série. Pour arrêter une série à partir d'une occurrence (« cette occurrence et les suivantes » dans l'interface), on change son `until` pour la veille de cette occurrence. Une `recurrence` envoyée en partie (par exemple `{"until":"2027-06-30"}`) garde les autres champs de la série.
 
-Pour modifier toute la série depuis une de ses occurrences, envoyer `occurrenceStart` (début d'origine de l'occurrence) avec `start` (son nouveau début) : le serveur décale la série du même nombre de jours et lui donne la nouvelle heure locale, ce qui reste juste à travers un changement d'heure.
+Pour modifier toute la série depuis une de ses occurrences, envoyer `occurrenceStart` (début d'origine de l'occurrence) avec `start` (son nouveau début) : le serveur décale la série du même nombre de jours et lui donne la nouvelle heure locale, ce qui reste juste à travers un changement d'heure. `occurrenceStart` doit être une occurrence encore présente de la série (`404` sinon). Si la règle change dans le même `PATCH`, la série est décalée de la même façon puis suit sa nouvelle règle ; si la répétition est retirée (`"recurrence": null`), le rendez-vous unique prend simplement le `start` envoyé.
 
 Si une modification ne laisse plus aucune occurrence (par exemple `until` avant la seule occurrence restante), le rendez-vous est supprimé et la réponse contient `"deleted": true`.
 
