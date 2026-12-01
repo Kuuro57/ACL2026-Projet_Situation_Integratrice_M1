@@ -23,6 +23,7 @@ const renameForm = document.querySelector("#rename-form");
 const renameFormMessage = document.querySelector("#rename-form-message");
 const renameSubmitButton = document.querySelector("#rename-submit");
 const manageSharingButton = document.querySelector("#manage-sharing");
+const historyLink = document.querySelector("#calendar-history");
 const shareDialog = document.querySelector("#share-dialog");
 const shareForm = document.querySelector("#share-form");
 const shareMessage = document.querySelector("#share-message");
@@ -593,6 +594,11 @@ function setCanManageSharing(value) {
     manageSharingButton.hidden = !value;
 }
 
+function setCanViewHistory(value) {
+    historyLink.hidden = !value;
+}
+
+
 function setCanDelete(value) {
     deleteCalendarButton.hidden = !value;
     deleteCalendarSeparator.hidden = !value;
@@ -604,6 +610,7 @@ function showCalendar(calendar) {
     document.title = calendar.name;
     setCanRename(calendar.permission === ownerPermission);
     setCanManageSharing(calendar.permission === ownerPermission);
+    setCanViewHistory(calendar.permission === ownerPermission);
     setCanDelete(calendar.permission === ownerPermission);
 }
 
@@ -625,6 +632,7 @@ async function loadPeriod() {
             setCanExport(false);
             setCanRename(false);
             setCanManageSharing(false);
+            setCanViewHistory(false);
             setCanDelete(false);
             render(start, []);
             showMessage(errorMessages[failed.response.status] || failed.data.error || "Impossible de charger le calendrier");
@@ -642,6 +650,7 @@ async function loadPeriod() {
         setCanExport(false);
         setCanRename(false);
         setCanManageSharing(false);
+        setCanViewHistory(false);
         setCanDelete(false);
         render(start, []);
         showMessage("Le serveur est inaccessible, réessayez plus tard");
