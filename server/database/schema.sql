@@ -35,6 +35,7 @@ CREATE TABLE logs (
   -- Un utilisateur ayant des logs ne peut pas etre supprime directement.
   FOREIGN KEY (user_id) REFERENCES user(id) ON DELETE RESTRICT
 );
+CREATE INDEX idx_logs_event_creator ON logs (action, event_id, date, id);
 
 CREATE TABLE history2Calendar (
   logs_id INTEGER NOT NULL,
