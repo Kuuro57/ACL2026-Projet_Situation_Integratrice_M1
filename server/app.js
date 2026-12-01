@@ -18,7 +18,7 @@ import { createCalendarController } from "./controllers/calendarController.js";
 import { ActivityDAO } from "./dao/activityDao.js";
 import { ActivityRepository } from "./repositories/activityRepository.js";
 import { ActivityService } from "./services/activityService.js";
-import { migrateDatabase } from "./database/migrations.js";
+import { migrateDatabase } from "./database/migration.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 

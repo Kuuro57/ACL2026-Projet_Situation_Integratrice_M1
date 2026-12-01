@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import Database from "better-sqlite3";
 import { createApp } from "../app.js";
-import { migrateDatabase } from "../database/migrations.js";
+import { migrateDatabase } from "../database/migration.js";
 
 const secret = "test-only-secret-for-activity-regressions";
 const schema = readFileSync(new URL("../database/schema.sql", import.meta.url), "utf8");
