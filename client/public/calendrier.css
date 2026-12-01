@@ -541,6 +541,80 @@ textarea {
   font-size: 0.9rem;
 }
 
+/* Répétition d'un rendez-vous ; .form-row impose display: grid, qui l'emporterait sur hidden */
+#recurrence-options[hidden],
+#frequency-field[hidden],
+.edit-scope[hidden] {
+  display: none;
+}
+
+.edit-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.edit-scope legend {
+  padding: 0 4px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.edit-scope label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+}
+
+.edit-scope input {
+  width: auto;
+}
+
+.interval-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.interval-field input {
+  width: 72px;
+  flex: none;
+}
+
+.delete-recurring {
+  display: grid;
+  gap: 14px;
+}
+
+.delete-recurring p {
+  margin: 0;
+}
+
+#delete-recurring-message {
+  color: #a12626;
+  font-size: 0.9rem;
+}
+
+#delete-recurring-message:empty {
+  display: none;
+}
+
+.delete-recurring-actions {
+  display: grid;
+  gap: 8px;
+}
+
+/* .button-danger pousse les autres boutons à droite dans les fenêtres : pas ici */
+.delete-recurring-actions .button-danger {
+  margin-right: 0;
+}
+
 /* Panneau de partage */
 #share-dialog {
   width: min(100% - 32px, 560px);

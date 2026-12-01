@@ -90,6 +90,12 @@
       <form id="event-form" novalidate>
         <h2 id="event-dialog-title">Nouveau rendez-vous</h2>
 
+        <fieldset id="edit-scope" class="edit-scope" hidden>
+          <legend>Ce rendez-vous se répète. Modifier :</legend>
+          <label><input type="radio" name="scope" value="occurrence" checked /> Cette occurrence</label>
+          <label><input type="radio" name="scope" value="series" /> Toute la série</label>
+        </fieldset>
+
         <div class="form-field">
           <label for="event-title">Titre</label>
           <input id="event-title" name="title" type="text" required />
@@ -103,6 +109,32 @@
           <div class="form-field">
             <label for="event-end">Fin</label>
             <input id="event-end" name="end" type="datetime-local" required />
+          </div>
+        </div>
+
+        <div id="frequency-field" class="form-field">
+          <label for="event-frequency">Répétition</label>
+          <select id="event-frequency" name="frequency">
+            <option value="">Ne se répète pas</option>
+            <option value="jour">Tous les jours</option>
+            <option value="semaine">Toutes les semaines</option>
+            <option value="mois">Tous les mois</option>
+            <option value="annee">Tous les ans</option>
+          </select>
+        </div>
+
+        <div id="recurrence-options" class="form-row" hidden>
+          <div class="form-field">
+            <label for="event-interval">Intervalle</label>
+            <div class="interval-field">
+              <span id="event-interval-prefix">Tous les</span>
+              <input id="event-interval" name="interval" type="number" min="1" max="999" step="1" value="1" />
+              <span id="event-interval-unit">jour</span>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="event-until">Jusqu'au (facultatif)</label>
+            <input id="event-until" name="until" type="date" />
           </div>
         </div>
 
@@ -131,6 +163,21 @@
           <button type="submit" id="event-submit">Ajouter</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog id="delete-recurring-dialog" aria-labelledby="delete-recurring-title">
+      <div class="delete-recurring">
+        <h2 id="delete-recurring-title">Supprimer un rendez-vous répété</h2>
+        <p id="delete-recurring-text"></p>
+        <p id="delete-recurring-message" role="alert" aria-live="polite"></p>
+        <div class="delete-recurring-actions">
+          <button type="button" id="delete-occurrence" class="button-danger">Cette occurrence uniquement</button>
+          <button type="button" id="delete-following" class="button-danger">Cette occurrence et les suivantes</button>
+          <button type="button" id="delete-series" class="button-danger">Toute la série</button>
+          <!-- autofocus : un Entrée réflexe à l'ouverture ne doit rien supprimer -->
+          <button type="button" id="delete-recurring-cancel" class="button-secondary" autofocus>Annuler</button>
+        </div>
+      </div>
     </dialog>
 
     <dialog id="rename-dialog" aria-labelledby="rename-dialog-title">

@@ -95,19 +95,21 @@ Les routes `/calendars/:calendarId/members` sont réservées au `proprietaire` (
 
 #### Export et import iCalendar (.ics)
 
-`GET /calendars/:calendarId/ics` est accessible à tous les membres (y compris `visiteur`) et renvoie le fichier en pièce jointe, nommé d'après l'agenda. Chaque rendez-vous devient un `VEVENT` en UTC, avec un `VALARM` s'il a un rappel.
+`GET /calendars/:calendarId/ics` est accessible à tous les membres (y compris `visiteur`) et renvoie le fichier en pièce jointe, nommé d'après l'agenda. Chaque rendez-vous devient un `VEVENT` en UTC, avec un `VALARM` s'il a un rappel. Un rendez-vous répété est écrit avec son fuseau (`DTSTART;TZID=Europe/Paris:…`) et un `RRULE` (`FREQ`, `INTERVAL`, `UNTIL`), pour que les autres agendas gardent la même heure locale après un changement d'heure. Ses occurrences retirées sont écrites en `EXDATE`, et une occurrence modifiée à part est exportée comme le rendez-vous séparé qu'elle est devenue.
 
 `POST /calendars/:calendarId/ics` est réservé au `proprietaire` et aux `editeur`. Le corps est le texte brut du fichier, envoyé avec `Content-Type: text/calendar` (2 Mo au maximum). Le paramètre facultatif `timeZone` sert à lire les heures sans fuseau (`Europe/Paris` par défaut). L'import :
 
 - reprend `DTSTART`, `DTEND` ou `DURATION`, `SUMMARY`, `DESCRIPTION` et le premier rappel `TRIGGER` avant le début ;
 - gère les dates en UTC, avec `TZID`, sans fuseau, ou sur une journée entière (un fuseau Windows inconnu est remplacé par `timeZone`) ;
-- n'importe que la première occurrence d'un rendez-vous récurrent (`RRULE` est ignoré) ;
+- reprend la répétition d'un `RRULE` simple : `FREQ` `DAILY`, `WEEKLY`, `MONTHLY` ou `YEARLY`, avec `INTERVAL`, `UNTIL` ou `COUNT`. Les options `BYDAY`, `BYMONTHDAY` et `BYMONTH` sont acceptées quand elles ne font que redire le jour du début (Google écrit par exemple `FREQ=WEEKLY;BYDAY=MO` pour un rendez-vous du lundi) ;
+- reprend les occurrences retirées (`EXDATE`) et les occurrences modifiées : un `VEVENT` avec `RECURRENCE-ID` devient un rendez-vous séparé, et l'occurrence qu'il remplace est retirée de la série qui a le même `UID` dans le fichier ;
+- importe une seule fois un rendez-vous dont la répétition ne peut pas être représentée (« le lundi et le mercredi », « le 2e mardi du mois »…), ignore les dates ajoutées (`RDATE`), et importe comme simple rendez-vous une occurrence modifiée dont la série n'est pas dans le fichier : ces cas sont comptés dans `simplified` ;
 - ne recrée pas un rendez-vous déjà présent avec le même début, la même durée et le même titre (`duplicates`) ;
 - ignore les `VEVENT` inutilisables, par exemple sans date ou qui finissent avant de commencer (`skipped`).
 
 Un fichier vide ou qui n'est pas un iCalendar renvoie `400`.
 
-`period.start` et `period.end` sont les bornes de la période en UTC (`end` exclu). `events` contient les rendez-vous qui chevauchent cette période, y compris ceux commencés avant son début, triés par date de début.
+`period.start` et `period.end` sont les bornes de la période en UTC (`end` exclu). `events` contient les rendez-vous qui chevauchent cette période, y compris ceux commencés avant son début, triés par date de début. Un rendez-vous répété y apparaît une fois par occurrence : chaque occurrence garde l'`id` du rendez-vous, son `start` est celui de l'occurrence et `seriesStart` celui de la première.
 
 Erreurs : `400` pour un nom, un identifiant, une période, une date ou un fuseau invalide, `401` sans authentification valide ou si le compte connecté a été supprimé, `403` si l'utilisateur n'est pas membre du calendrier, `404` si le calendrier n'existe pas.
 
@@ -124,6 +126,8 @@ Ces routes utilisent le cookie `accessToken` obtenu à la connexion. Le calendri
 | `POST` | `/calendars/:calendarId/events` | `201` avec le rendez-vous créé. |
 | `PATCH` | `/calendars/:calendarId/events/:eventId` | `200` avec le rendez-vous mis à jour. |
 | `DELETE` | `/calendars/:calendarId/events/:eventId` | `204`, sans corps. |
+| `PATCH` | `/calendars/:calendarId/events/:eventId/occurrences/:occurrenceStart` | `200` avec le rendez-vous séparé qui remplace cette occurrence. |
+| `DELETE` | `/calendars/:calendarId/events/:eventId/occurrences/:occurrenceStart` | `204`, sans corps : cette occurrence est retirée de la série. |
 
 Exemple de création dans le calendrier `1` :
 
@@ -143,7 +147,37 @@ Cookie: accessToken=<JWT de connexion>
 
 `start` doit être une date ISO réelle avec un fuseau (`Z` ou un décalage), puis est enregistrée en UTC. `duration` est un entier strictement positif en minutes. `title` est un texte non vide. `description` est facultatif (texte ou `null`) et `reminderTime` est facultatif (entier supérieur ou égal à zéro, en minutes avant le rendez-vous, ou `null` pour aucun rappel).
 
-La réponse contient `id`, `calendarId`, `start`, `duration`, `title`, `description` et `reminderTime`. Les champs facultatifs absents à la création valent `null`.
+La réponse contient `id`, `calendarId`, `start`, `duration`, `title`, `description`, `reminderTime` et `recurrence`. Les champs facultatifs absents à la création valent `null`.
+
+#### Rendez-vous répétés
+
+`recurrence` est facultatif : `null` (par défaut) pour un rendez-vous unique, ou un objet stocké dans la table `frequency2Event` :
+
+```json
+{ "frequency": "semaine", "interval": 2, "until": "2027-06-30", "timeZone": "Europe/Paris" }
+```
+
+- `frequency` : `jour`, `semaine`, `mois` ou `annee` (les fréquences `seconde`, `minute` et `heure` de la table ne sont pas proposées) ;
+- `interval` : tous les N jours / semaines / mois / ans, entier de 1 à 999 (`1` par défaut) ;
+- `until` : dernier jour (inclus) où une occurrence peut commencer, au format `AAAA-MM-JJ`, ou `null` pour une répétition sans fin (par défaut). Il ne peut pas être avant le jour du début ;
+- `timeZone` : fuseau IANA dans lequel l'heure est gardée (`Europe/Paris` par défaut). Un cours à 10h reste à 10h après un changement d'heure, même si son heure UTC change.
+
+Comme dans Google Agenda et la RFC 5545, « tous les mois le 31 » saute les mois qui n'ont pas de 31, et « tous les ans le 29 février » saute les années non bissextiles. Un rendez-vous ne peut pas durer plus longtemps que l'écart entre deux occurrences (`400`).
+
+Une modification (`PATCH`) ou une suppression (`DELETE`) sur `/events/:eventId` s'applique à toute la série. Pour arrêter une série à partir d'une occurrence (« cette occurrence et les suivantes » dans l'interface), on change son `until` pour la veille de cette occurrence. Une `recurrence` envoyée en partie (par exemple `{"until":"2027-06-30"}`) garde les autres champs de la série.
+
+Pour modifier toute la série depuis une de ses occurrences, envoyer `occurrenceStart` (début d'origine de l'occurrence) avec `start` (son nouveau début) : le serveur décale la série du même nombre de jours et lui donne la nouvelle heure locale, ce qui reste juste à travers un changement d'heure. `occurrenceStart` doit être une occurrence encore présente de la série (`404` sinon). Si la règle change dans le même `PATCH`, la série est décalée de la même façon puis suit sa nouvelle règle ; si la répétition est retirée (`"recurrence": null`), le rendez-vous unique prend simplement le `start` envoyé.
+
+Si une modification ne laisse plus aucune occurrence (par exemple `until` avant la seule occurrence restante), le rendez-vous est supprimé et la réponse contient `"deleted": true`.
+
+Pour une seule occurrence, `:occurrenceStart` est son début en ISO (le `start` renvoyé par la période, par exemple `2026-12-08T09:00:00.000Z`, à encoder dans l'URL) :
+
+- `DELETE …/occurrences/:occurrenceStart` la retire de la série (table `eventException`). Si c'était la dernière occurrence d'une série qui a une fin, le rendez-vous est supprimé ;
+- `PATCH …/occurrences/:occurrenceStart` la retire de la série et crée à sa place un rendez-vous séparé, rattaché aux mêmes calendriers. Le corps accepte `start`, `duration`, `title`, `description` et `reminderTime` ; les champs absents reprennent ceux de la série (et `start` celui de l'occurrence). `recurrence` est refusé.
+
+Une occurrence inexistante ou déjà retirée renvoie `404`, un rendez-vous qui ne se répète pas `400`. Les droits sont les mêmes que pour modifier la série.
+
+Quand la série est décalée (même fréquence, même intervalle, même fuseau), les occurrences retirées la suivent : la 3e occurrence supprimée reste la 3e, à sa nouvelle date. Si la fréquence, l'intervalle ou le fuseau changent, elles sont abandonnées ; les rendez-vous séparés restent.
 
 Pour modifier uniquement le titre, envoyer par exemple `PATCH /calendars/1/events/5` avec `{"title":"Nouveau titre"}`. Les champs absents restent inchangés. Pour effacer une description ou un rappel, envoyer explicitement `null`. Un corps vide ou un champ inconnu est refusé.
 

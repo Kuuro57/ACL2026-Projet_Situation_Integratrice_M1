@@ -109,7 +109,10 @@ export function createApp({ database, secret }) {
   app
     .post("/calendars/:calendarId/events", authenticate, eventController.create)
     .patch("/calendars/:calendarId/events/:eventId", authenticate, eventController.update)
-    .delete("/calendars/:calendarId/events/:eventId", authenticate, eventController.delete);
+    .delete("/calendars/:calendarId/events/:eventId", authenticate, eventController.delete)
+    // Une seule occurrence d'un rendez-vous répété, désignée par son début (ISO UTC)
+    .patch("/calendars/:calendarId/events/:eventId/occurrences/:occurrenceStart", authenticate, eventController.updateOccurrence)
+    .delete("/calendars/:calendarId/events/:eventId/occurrences/:occurrenceStart", authenticate, eventController.deleteOccurrence);
 
   app.use((req, res, next) => {
     next(createError(404));
