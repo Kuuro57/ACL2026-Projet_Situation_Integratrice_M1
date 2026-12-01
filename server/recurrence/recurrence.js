@@ -1,0 +1,177 @@
+import { DateTime, IANAZone } from "luxon";
+
+/*
+ * Rendez-vous répétés (table frequency2Event).
+ *
+ * Côté API, une répétition s'écrit :
+ *   { frequency: "jour" | "semaine" | "mois" | "annee", interval: 2, until: "2027-06-30" | null, timeZone: "Europe/Paris" }
+ * - interval : tous les N jours / semaines / mois / ans ;
+ * - until : dernier jour (inclus) où une occurrence peut commencer, dans le fuseau de la répétition ;
+ * - timeZone : fuseau dans lequel l'heure est gardée. Un rendez-vous à 10h reste à 10h après
+ *   un changement d'heure, même si son heure UTC change.
+ *
+ * En base, until est stocké en ISO UTC (fin de ce jour-là dans le fuseau), comme les autres dates.
+ * Les fréquences seconde, minute et heure existent dans la table mais ne sont pas proposées :
+ * elles n'ont pas de sens pour un agenda et produiraient des milliers d'occurrences.
+ */
+
+export const DEFAULT_TIME_ZONE = "Europe/Paris";
+
+// Libellé de la table frequency -> unité Luxon
+const UNITS = {
+    jour: "days",
+    semaine: "weeks",
+    mois: "months",
+    annee: "years"
+};
+
+// Durée minimale entre deux occurrences, en minutes (un mois fait au moins 28 jours)
+const MIN_UNIT_MINUTES = {
+    jour: 24 * 60,
+    semaine: 7 * 24 * 60,
+    mois: 28 * 24 * 60,
+    annee: 365 * 24 * 60
+};
+
+export const MAX_INTERVAL = 999;
+// Protège le serveur si une période très longue est demandée
+const MAX_OCCURRENCES = 1000;
+
+export function isFrequency(value) {
+    return Object.hasOwn(UNITS, value);
+}
+
+export function isValidTimeZone(value) {
+    return typeof value === "string" && IANAZone.isValidZone(value);
+}
+
+/**
+ * Durée minimale entre deux occurrences, pour refuser un rendez-vous qui chevaucherait le suivant
+ * @param {{ frequency: string, interval: number }} recurrence
+ * @returns {number} Minutes
+ */
+export function minimumGapMinutes({ frequency, interval }) {
+    return MIN_UNIT_MINUTES[frequency] * interval;
+}
+
+/**
+ * Instant de fin de la répétition (fin du jour until dans le fuseau), ou null sans fin
+ * @returns {?DateTime}
+ */
+export function untilInstant({ until, timeZone }) {
+    return until ? DateTime.fromISO(until, { zone: timeZone }).endOf("day") : null;
+}
+
+/**
+ * Convertit une ligne SQL (repeat_until en ISO UTC) en répétition de l'API, ou null
+ * @param {{ frequency: ?string, repeat_interval: ?number, repeat_until: ?string, time_zone: ?string }} row
+ * @returns {?{ frequency: string, interval: number, until: ?string, timeZone: string }}
+ */
+export function recurrenceFromRow(row) {
+    if (!row || !row.frequency) return null;
+
+    const timeZone = isValidTimeZone(row.time_zone) ? row.time_zone : "UTC";
+    return {
+        frequency: row.frequency,
+        interval: row.repeat_interval,
+        until: row.repeat_until
+            ? DateTime.fromISO(row.repeat_until, { zone: "utc" }).setZone(timeZone).toISODate()
+            : null,
+        timeZone
+    };
+}
+
+/**
+ * Prépare une répétition de l'API pour la base
+ * @returns {?{ frequency: string, interval: number, until: ?string, timeZone: string }} until en ISO UTC
+ */
+export function recurrenceToRow(recurrence) {
+    if (!recurrence) return null;
+    return { ...recurrence, until: untilInstant(recurrence)?.toUTC().toISO() ?? null };
+}
+
+/**
+ * Occurrence numéro « step » (en unités) à partir de la première, ou null si ce jour n'existe pas.
+ * Comme dans la RFC 5545 (et Google Agenda), « tous les mois le 31 » saute les mois qui n'ont pas
+ * de 31, et « tous les ans le 29 février » saute les années non bissextiles.
+ */
+function occurrenceAt(first, frequency, step) {
+    const occurrence = first.plus({ [UNITS[frequency]]: step });
+    if ((frequency === "mois" || frequency === "annee") && occurrence.day !== first.day) {
+        return null;
+    }
+    return occurrence;
+}
+
+function firstOccurrence(start, timeZone) {
+    return DateTime.fromISO(start, { zone: "utc" }).setZone(timeZone);
+}
+
+/**
+ * Renvoie les occurrences d'un rendez-vous qui chevauchent la période [periodStart, periodEnd[
+ * Un rendez-vous sans répétition est renvoyé tel quel s'il chevauche la période.
+ * Chaque occurrence garde l'id du rendez-vous ; start est celui de l'occurrence et seriesStart celui
+ * de la première, pour pouvoir modifier toute la série depuis n'importe quelle occurrence.
+ * @param {{ start: string, duration: number, recurrence: ?Object }} event Rendez-vous (start en ISO UTC)
+ * @param {string} periodStart Début de la période (inclus), ISO
+ * @param {string} periodEnd Fin de la période (exclue), ISO
+ * @returns {Object[]} Occurrences triées par date
+ */
+export function expandOccurrences(event, periodStart, periodEnd) {
+    const from = Date.parse(periodStart);
+    const to = Date.parse(periodEnd);
+    const durationMs = event.duration * 60 * 1000;
+
+    if (!event.recurrence) {
+        const start = Date.parse(event.start);
+        return start < to && start + durationMs > from ? [event] : [];
+    }
+
+    const { frequency, interval, timeZone } = event.recurrence;
+    const unit = UNITS[frequency];
+    const first = firstOccurrence(event.start, timeZone);
+    const last = untilInstant(event.recurrence)?.toMillis() ?? Infinity;
+
+    // On saute directement près de la période : une occurrence qui commence avant
+    // peut encore la chevaucher, d'où le retrait de la durée et la marge d'un pas
+    const lookFrom = DateTime.fromMillis(from - durationMs, { zone: timeZone });
+    const elapsed = Math.floor(lookFrom.diff(first, unit).as(unit) / interval) - 1;
+    let index = Math.max(0, elapsed);
+
+    const occurrences = [];
+    for (let guard = 0; guard < MAX_OCCURRENCES * 2 && occurrences.length < MAX_OCCURRENCES; guard++, index++) {
+        const occurrence = occurrenceAt(first, frequency, index * interval);
+        if (!occurrence) continue;
+
+        const start = occurrence.toMillis();
+        if (start >= to || start > last) break;
+        if (start + durationMs > from) {
+            occurrences.push({ ...event, start: occurrence.toUTC().toISO(), seriesStart: event.start });
+        }
+    }
+    return occurrences;
+}
+
+/**
+ * Date locale (YYYY-MM-DD) de la « count »-ième occurrence, pour traduire COUNT d'un RRULE en date de fin
+ * @param {string} start Début de la première occurrence, ISO UTC
+ * @param {{ frequency: string, interval: number, timeZone: string }} recurrence
+ * @param {number} count Nombre d'occurrences (au moins 1)
+ * @returns {?string} Date de la dernière occurrence, ou null si count est trop grand
+ */
+export function lastOccurrenceDate(start, { frequency, interval, timeZone }, count) {
+    const first = firstOccurrence(start, timeZone);
+    let found = 0;
+    for (let step = 0; step < MAX_OCCURRENCES * 10; step++) {
+        const occurrence = occurrenceAt(first, frequency, step * interval);
+        if (occurrence && ++found === count) return occurrence.toISODate();
+    }
+    return null;
+}
+
+/**
+ * Date locale (YYYY-MM-DD) d'un instant dans le fuseau donné
+ */
+export function localDate(instant, timeZone) {
+    return DateTime.fromISO(instant, { zone: "utc" }).setZone(timeZone).toISODate();
+}

@@ -1,5 +1,6 @@
 import { DateTime, IANAZone } from "luxon";
 import { ApplicationError } from "../errors/applicationError.js";
+import { expandOccurrences } from "../recurrence/recurrence.js";
 
 const ownerPermission = "proprietaire";
 const readPermissions = new Set([ownerPermission, "editeur", "visiteur"]);
@@ -268,11 +269,12 @@ export class CalendarService {
                 throw new ApplicationError("CALENDAR_ACCESS_DENIED", "Vous ne pouvez pas consulter ce calendrier.");
             }
 
-            return {
-                calendar,
-                period,
-                events: this.calendarRepository.findEvents(id, period.start, period.end)
-            };
+            // Un RDV répété est remplacé par ses occurrences dans la période
+            const events = this.calendarRepository.findEvents(id, period.start, period.end)
+                .flatMap(event => expandOccurrences(event, period.start, period.end))
+                .sort((first, second) => Date.parse(first.start) - Date.parse(second.start) || first.id - second.id);
+
+            return { calendar, period, events };
         });
     }
 

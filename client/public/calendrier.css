@@ -448,6 +448,57 @@ textarea {
   font-size: 0.9rem;
 }
 
+/* Répétition d'un rendez-vous ; .form-row impose display: grid, qui l'emporterait sur hidden */
+#recurrence-options[hidden] {
+  display: none;
+}
+
+.interval-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.interval-field input {
+  width: 72px;
+  flex: none;
+}
+
+.form-hint {
+  margin: 0;
+  color: #666666;
+  font-size: 0.85rem;
+}
+
+.delete-recurring {
+  display: grid;
+  gap: 14px;
+}
+
+.delete-recurring p {
+  margin: 0;
+}
+
+#delete-recurring-message {
+  color: #a12626;
+  font-size: 0.9rem;
+}
+
+#delete-recurring-message:empty {
+  display: none;
+}
+
+.delete-recurring-actions {
+  display: grid;
+  gap: 8px;
+}
+
+/* .button-danger pousse les autres boutons à droite dans les fenêtres : pas ici */
+.delete-recurring-actions .button-danger {
+  margin-right: 0;
+}
+
 /* Panneau de partage */
 #share-dialog {
   width: min(100% - 32px, 560px);

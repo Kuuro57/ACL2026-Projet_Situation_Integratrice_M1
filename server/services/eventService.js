@@ -1,8 +1,12 @@
 import { ApplicationError } from "../errors/applicationError.js";
 import { DateTime } from "luxon";
 import { parseIcs, toIcs } from "../ics/ics.js";
+import {
+    DEFAULT_TIME_ZONE, MAX_INTERVAL, isFrequency, isValidTimeZone, localDate, minimumGapMinutes
+} from "../recurrence/recurrence.js";
 
-const editableFields = new Set(["start", "duration", "title", "description", "reminderTime"]);
+const editableFields = new Set(["start", "duration", "title", "description", "reminderTime", "recurrence"]);
+const recurrenceFields = new Set(["frequency", "interval", "until", "timeZone"]);
 const writePermissions = new Set(["proprietaire", "editeur"]);
 const readPermissions = new Set(["proprietaire", "editeur", "visiteur"]);
 // Évite qu'un seul fichier remplisse la base
@@ -55,6 +59,59 @@ function normalizeStart(value) {
 }
 
 /**
+ * Vérifie une répétition : null (aucune) ou { frequency, interval?, until?, timeZone? }.
+ * Valeurs par défaut : tous les 1, sans fin, à l'heure de Paris.
+ */
+function parseRecurrence(value) {
+    if (value === null) {
+        return null;
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+        throw invalidInput("La répétition doit être un objet ou null.");
+    }
+    if (Object.keys(value).some(field => !recurrenceFields.has(field))) {
+        throw invalidInput("La répétition contient un champ non reconnu.");
+    }
+    if (!isFrequency(value.frequency)) {
+        throw invalidInput("La fréquence de répétition doit être jour, semaine, mois ou annee.");
+    }
+
+    const interval = value.interval ?? 1;
+    if (!Number.isSafeInteger(interval) || interval < 1 || interval > MAX_INTERVAL) {
+        throw invalidInput(`L'intervalle de répétition doit être un entier entre 1 et ${MAX_INTERVAL}.`);
+    }
+
+    const timeZone = value.timeZone ?? DEFAULT_TIME_ZONE;
+    if (!isValidTimeZone(timeZone)) {
+        throw invalidInput("Le fuseau de la répétition est invalide (Europe/Paris par exemple).");
+    }
+
+    const until = value.until ?? null;
+    if (until !== null && (typeof until !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(until)
+        || !DateTime.fromISO(until).isValid)) {
+        throw invalidInput("La fin de la répétition doit être une date au format YYYY-MM-DD, ou null.");
+    }
+
+    return { frequency: value.frequency, interval, until, timeZone };
+}
+
+/**
+ * Vérifie la répétition par rapport au RDV complet (après fusion en modification) :
+ * elle ne doit pas finir avant le début, et deux occurrences ne doivent pas se chevaucher.
+ */
+function checkRecurrence({ start, duration, recurrence }) {
+    if (!recurrence) {
+        return;
+    }
+    if (duration > minimumGapMinutes(recurrence)) {
+        throw invalidInput("Le rendez-vous dure plus longtemps que l'écart entre deux répétitions.");
+    }
+    if (recurrence.until && recurrence.until < localDate(start, recurrence.timeZone)) {
+        throw invalidInput("La fin de la répétition doit être après le début du rendez-vous.");
+    }
+}
+
+/**
  * Vérifie les champs envoyés et prépare les valeurs à enregistrer.
  * En modification, un champ absent doit rester inchangé ; null efface un champ facultatif.
  */
@@ -103,6 +160,11 @@ function validateData(data, partial = false) {
         event.reminderTime = data.reminderTime;
     } else if (!partial) {
         event.reminderTime = null;
+    }
+    if (Object.hasOwn(data, "recurrence")) {
+        event.recurrence = parseRecurrence(data.recurrence);
+    } else if (!partial) {
+        event.recurrence = null;
     }
 
     return event;
@@ -170,6 +232,7 @@ export class EventService {
         this.requireUser(userId);
         const id = parseId(calendarId);
         const event = validateData(data);
+        checkRecurrence(event);
 
         return this.eventRepository.transaction(() => {
             this.requireCalendarWrite(userId, id);
@@ -193,13 +256,17 @@ export class EventService {
             this.requireCalendarWrite(userId, calendar);
             const current = this.requireEventWrite(userId, calendar, id);
             const linkedCalendars = this.eventRepository.findLinkedCalendarAccess(id, userId);
-            const updated = this.eventRepository.update(calendar, id, { ...current, ...changes });
-            const changedFields = Object.fromEntries(Object.keys(changes).map(field => [
-                field,
-                { before: current[field], after: updated[field] }
-            ]));
+            // Les règles de répétition dépendent aussi du début et de la durée déjà enregistrés
+            const merged = { ...current, ...changes };
+            checkRecurrence(merged);
+            const updated = this.eventRepository.update(calendar, id, merged);
+            // Le formulaire renvoie tous les champs : on ne garde que ceux qui ont vraiment changé
+            const changedFields = Object.fromEntries(Object.keys(changes)
+                .filter(field => JSON.stringify(current[field]) !== JSON.stringify(updated[field]))
+                .map(field => [field, { before: current[field], after: updated[field] }]));
 
-            for (const linkedCalendar of linkedCalendars) {
+            // Un enregistrement sans aucun changement n'ajoute rien à l'historique
+            for (const linkedCalendar of Object.keys(changedFields).length > 0 ? linkedCalendars : []) {
                 this.activityService.record(
                     userId,
                     linkedCalendar.calendarId,
@@ -263,7 +330,8 @@ export class EventService {
      * @param {string|number} calendarId Agenda de destination
      * @param {string} text Contenu du fichier
      * @param {string} [timeZone] Fuseau IANA des heures sans fuseau dans le fichier
-     * @returns {{ imported: number, duplicates: number, skipped: number }}
+     * @returns {{ imported: number, duplicates: number, skipped: number, simplified: number }}
+     * simplified : RDV dont la répétition n'a pas pu être reprise exactement (voir ics.js)
      */
     importIcs(userId, calendarId, text, timeZone) {
         this.requireUser(userId);
@@ -287,7 +355,9 @@ export class EventService {
         let skipped = parsed.skipped;
         for (const event of parsed.events) {
             try {
-                events.push(validateData(event));
+                const valid = validateData(event);
+                checkRecurrence(valid);
+                events.push(valid);
             } catch {
                 skipped++;
             }
@@ -317,12 +387,13 @@ export class EventService {
                 existing.add(key);
                 imported++;
             }
-            const result = { imported, duplicates, skipped };
+            const result = { imported, duplicates, skipped, simplified: parsed.simplified };
             this.activityService.record(
                 userId,
                 id,
                 "ics_imported",
-                `Import iCalendar : ${imported} ajouté(s), ${duplicates} doublon(s), ${skipped} ignoré(s)`,
+                `Import iCalendar : ${imported} ajouté(s), ${duplicates} doublon(s), ${skipped} ignoré(s), `
+                    + `${parsed.simplified} répétition(s) simplifiée(s)`,
                 { ...result, events: importedEvents }
             );
             return result;

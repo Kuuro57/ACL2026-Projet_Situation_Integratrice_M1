@@ -1,3 +1,5 @@
+import { recurrenceFromRow } from "../recurrence/recurrence.js";
+
 /**
  * Convertit une ligne du DAO en calendrier
  * @param {{ id: number, name: string, permission: ?string } | undefined} row Ligne renvoyée par le DAO
@@ -26,7 +28,8 @@ function toEvent(row) {
         duration: row.duration,
         title: row.title,
         description: row.description,
-        reminderTime: row.reminderTime
+        reminderTime: row.reminderTime,
+        recurrence: recurrenceFromRow(row)
     };
 }
 

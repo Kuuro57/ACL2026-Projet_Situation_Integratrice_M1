@@ -78,9 +78,11 @@ test("parseIcs relit ce que toIcs écrit", () => {
             duration: 90,
             title: events[0].title,
             description: "Ligne 1\nLigne 2",
-            reminderTime: 15
+            reminderTime: 15,
+            recurrence: null
         }],
-        skipped: 0
+        skipped: 0,
+        simplified: 0
     });
 });
 
@@ -147,7 +149,8 @@ test("parseIcs ignore les VEVENT inutilisables et refuse un fichier qui n'est pa
     assert.equal(skipped, 2);
     // Sans titre ni fin : titre par défaut et durée d'une heure
     assert.deepEqual(events, [{
-        start: "2026-12-01T10:00:00.000Z", duration: 60, title: "Sans titre", description: null, reminderTime: null
+        start: "2026-12-01T10:00:00.000Z", duration: 60, title: "Sans titre", description: null, reminderTime: null,
+        recurrence: null
     }]);
     assert.equal(parseIcs("bonjour"), null);
 });
@@ -227,10 +230,10 @@ test("un agenda exporté puis réimporté dans un autre agenda garde ses rendez-
 
     const first = await importIcs(target.id, text, owner.cookie);
     assert.equal(first.response.status, 200);
-    assert.deepEqual(first.data, { imported: 2, duplicates: 0, skipped: 0 });
+    assert.deepEqual(first.data, { imported: 2, duplicates: 0, skipped: 0, simplified: 0 });
 
     const again = await importIcs(target.id, text, owner.cookie);
-    assert.deepEqual(again.data, { imported: 0, duplicates: 2, skipped: 0 });
+    assert.deepEqual(again.data, { imported: 0, duplicates: 2, skipped: 0, simplified: 0 });
 
     const history = await json(`/calendars/${target.id}/history`, { cookie: owner.cookie });
     const imports = history.data.filter(activity => activity.action === "ics_imported");

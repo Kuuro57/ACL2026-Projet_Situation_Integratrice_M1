@@ -75,16 +75,29 @@ export class CalendarDAO {
      * reminderTime: ?number, calendar_id: number }[]} Les lignes trouvées, triées par date de début
      */
     findEvents(calendarId, start, end) {
+        // Un RDV répété est gardé s'il a commencé avant la fin de la période et que sa répétition
+        // n'est pas terminée avant son début : le service calcule ensuite ses occurrences
         return this.database.prepare(`
             SELECT event.id, event.start, event.duration, event.title,
-                event.description, event.reminderTime, calendar2Event.calendar_id
+                event.description, event.reminderTime, calendar2Event.calendar_id,
+                frequency.label AS frequency, frequency2Event.repeat_interval,
+                frequency2Event.repeat_until, frequency2Event.time_zone
             FROM event
             JOIN calendar2Event ON calendar2Event.event_id = event.id
+            LEFT JOIN frequency2Event ON frequency2Event.event_id = event.id
+            LEFT JOIN frequency ON frequency.id = frequency2Event.frequency_id
             WHERE calendar2Event.calendar_id = ?
                 AND event.start < ?
-                AND strftime('%Y-%m-%dT%H:%M:%fZ', event.start, '+' || event.duration || ' minutes') > ?
+                AND (
+                    strftime('%Y-%m-%dT%H:%M:%fZ', event.start, '+' || event.duration || ' minutes') > ?
+                    OR (frequency2Event.event_id IS NOT NULL AND (
+                        frequency2Event.repeat_until IS NULL
+                        OR strftime('%Y-%m-%dT%H:%M:%fZ', frequency2Event.repeat_until,
+                            '+' || event.duration || ' minutes') > ?
+                    ))
+                )
             ORDER BY event.start, event.id
-        `).all(calendarId, end, start);
+        `).all(calendarId, end, start, start);
     }
 
     /**

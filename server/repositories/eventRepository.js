@@ -1,3 +1,5 @@
+import { recurrenceFromRow, recurrenceToRow } from "../recurrence/recurrence.js";
+
 /**
  * On garde les mêmes champs côté service, sans lui faire connaître les noms des colonnes SQL.
  */
@@ -13,7 +15,8 @@ function toEvent(row) {
         duration: row.duration,
         title: row.title,
         description: row.description,
-        reminderTime: row.reminderTime
+        reminderTime: row.reminderTime,
+        recurrence: recurrenceFromRow(row)
     };
 }
 
@@ -75,26 +78,28 @@ export class EventRepository {
     /**
      * Enregistre les champs du rendez-vous et renvoie l'objet créé avec son id.
      */
-    create(calendarId, { start, duration, title, description = null, reminderTime = null }) {
+    create(calendarId, { start, duration, title, description = null, reminderTime = null, recurrence = null }) {
         return toEvent(this.eventDao.create(calendarId, {
             start,
             duration,
             title,
             description,
-            reminderTime
+            reminderTime,
+            recurrence: recurrenceToRow(recurrence)
         }));
     }
 
     /**
      * Transmet les champs déjà validés par le service au DAO.
      */
-    update(calendarId, eventId, { start, duration, title, description, reminderTime }) {
+    update(calendarId, eventId, { start, duration, title, description, reminderTime, recurrence = null }) {
         return toEvent(this.eventDao.update(calendarId, eventId, {
             start,
             duration,
             title,
             description,
-            reminderTime
+            reminderTime,
+            recurrence: recurrenceToRow(recurrence)
         }));
     }
 
