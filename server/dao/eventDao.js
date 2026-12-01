@@ -87,6 +87,7 @@ export class EventDAO {
 
     /**
      * Recherche les rendez-vous de l'agenda et récupère leur auteur depuis l'historique.
+     * Renvoie les RDV simples (au plus « limit ») puis toutes les séries répétées candidates.
      */
     searchByCalendar(calendarId, { query, from, to, limit }) {
         const conditions = ["calendar2Event.calendar_id = ?"];
@@ -100,18 +101,33 @@ export class EventDAO {
             )`);
             values.push(pattern, pattern);
         }
+        // RDV simples : leur début doit tomber dans la période ; SQL trie et limite
+        const single = [...conditions, "frequency2Event.event_id IS NULL"];
+        const singleValues = [...values];
         if (from) {
-            conditions.push("event.start >= ?");
-            values.push(from);
+            single.push("event.start >= ?");
+            singleValues.push(from);
         }
         if (to) {
-            conditions.push("event.start < ?");
-            values.push(to);
+            single.push("event.start < ?");
+            singleValues.push(to);
         }
 
-        return this.database.prepare(`
-            SELECT event.id, event.start, event.duration, event.title,
-                event.description, event.reminderTime, calendar2Event.calendar_id,
+        // RDV répétés : toutes les séries qui peuvent avoir une occurrence dans la période.
+        // Le service choisit ensuite l'occurrence à montrer (sans limite ici : une série compte pour un résultat).
+        const recurring = [...conditions, "frequency2Event.event_id IS NOT NULL"];
+        const recurringValues = [...values];
+        if (to) {
+            recurring.push("event.start < ?");
+            recurringValues.push(to);
+        }
+        if (from) {
+            recurring.push("(frequency2Event.repeat_until IS NULL OR frequency2Event.repeat_until >= ?)");
+            recurringValues.push(from);
+        }
+
+        const select = where => `
+            SELECT ${EVENT_COLUMNS},
                 (
                     WITH creator_logs AS (
                         SELECT creator.actor_username, creator.date, creator.id
@@ -126,6 +142,13 @@ export class EventDAO {
                         ) AS imported_event
                         WHERE importer.action = 'ics_imported'
                             AND CAST(json_extract(imported_event.value, '$.id') AS INTEGER) = event.id
+                        UNION ALL
+                        -- Occurrence modifiée à part : le RDV séparé est créé par ce log
+                        SELECT detacher.actor_username, detacher.date, detacher.id
+                        FROM logs AS detacher
+                        WHERE detacher.action = 'event_occurrence_updated'
+                            AND json_valid(detacher.details)
+                            AND CAST(json_extract(detacher.details, '$.event.id') AS INTEGER) = event.id
                     )
                     SELECT actor_username
                     FROM creator_logs
@@ -134,10 +157,14 @@ export class EventDAO {
                 ) AS creator_username
             FROM event
             JOIN calendar2Event ON calendar2Event.event_id = event.id
-            WHERE ${conditions.join(" AND ")}
-            ORDER BY event.start, event.id
-            LIMIT ?
-        `).all(...values, limit);
+            ${RECURRENCE_JOIN}
+            WHERE ${where.join(" AND ")}
+            ORDER BY event.start, event.id`;
+
+        return [
+            ...this.database.prepare(`${select(single)} LIMIT ?`).all(...singleValues, limit),
+            ...this.database.prepare(select(recurring)).all(...recurringValues)
+        ];
     }
 
     /**
