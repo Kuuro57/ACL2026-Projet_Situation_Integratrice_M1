@@ -47,6 +47,30 @@ export function createEventController(eventService) {
             }
         },
 
+        // Modifie une seule occurrence d'un RDV répété : renvoie le RDV séparé qui la remplace
+        updateOccurrence(req, res) {
+            try {
+                const event = eventService.updateOccurrence(
+                    res.locals.user?.id, req.params.calendarId, req.params.eventId, req.params.occurrenceStart, req.body
+                );
+                return res.status(200).json(event);
+            } catch (error) {
+                return respondToError(error, res, "Erreur lors de la modification de l'occurrence.");
+            }
+        },
+
+        // Supprime une seule occurrence d'un RDV répété : 204, sans corps
+        deleteOccurrence(req, res) {
+            try {
+                eventService.deleteOccurrence(
+                    res.locals.user?.id, req.params.calendarId, req.params.eventId, req.params.occurrenceStart
+                );
+                return res.status(204).end();
+            } catch (error) {
+                return respondToError(error, res, "Erreur lors de la suppression de l'occurrence.");
+            }
+        },
+
         // Une suppression réussie renvoie 204, sans corps de réponse.
         delete(req, res) {
             try {

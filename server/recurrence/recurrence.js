@@ -11,6 +11,10 @@ import { DateTime, IANAZone } from "luxon";
  *   un changement d'heure, même si son heure UTC change.
  *
  * En base, until est stocké en ISO UTC (fin de ce jour-là dans le fuseau), comme les autres dates.
+ *
+ * Une occurrence peut être retirée de la série (table eventException) : elle a été supprimée,
+ * ou modifiée à part et remplacée par un rendez-vous séparé. Les services passent ces débuts
+ * d'occurrence (ISO UTC) dans event.exceptions ; ce champ n'est jamais renvoyé au client.
  * Les fréquences seconde, minute et heure existent dans la table mais ne sont pas proposées :
  * elles n'ont pas de sens pour un agenda et produiraient des milliers d'occurrences.
  */
@@ -112,7 +116,8 @@ function firstOccurrence(start, timeZone) {
  * Un rendez-vous sans répétition est renvoyé tel quel s'il chevauche la période.
  * Chaque occurrence garde l'id du rendez-vous ; start est celui de l'occurrence et seriesStart celui
  * de la première, pour pouvoir modifier toute la série depuis n'importe quelle occurrence.
- * @param {{ start: string, duration: number, recurrence: ?Object }} event Rendez-vous (start en ISO UTC)
+ * @param {{ start: string, duration: number, recurrence: ?Object, exceptions?: string[] }} event
+ * Rendez-vous (start en ISO UTC) avec les occurrences retirées de sa série
  * @param {string} periodStart Début de la période (inclus), ISO
  * @param {string} periodEnd Fin de la période (exclue), ISO
  * @returns {Object[]} Occurrences triées par date
@@ -120,12 +125,14 @@ function firstOccurrence(start, timeZone) {
 export function expandOccurrences(event, periodStart, periodEnd) {
     const from = Date.parse(periodStart);
     const to = Date.parse(periodEnd);
+    const { exceptions = [], ...series } = event;
     const durationMs = event.duration * 60 * 1000;
 
     if (!event.recurrence) {
         const start = Date.parse(event.start);
-        return start < to && start + durationMs > from ? [event] : [];
+        return start < to && start + durationMs > from ? [series] : [];
     }
+    const removed = new Set(exceptions);
 
     const { frequency, interval, timeZone } = event.recurrence;
     const unit = UNITS[frequency];
@@ -145,8 +152,9 @@ export function expandOccurrences(event, periodStart, periodEnd) {
 
         const start = occurrence.toMillis();
         if (start >= to || start > last) break;
-        if (start + durationMs > from) {
-            occurrences.push({ ...event, start: occurrence.toUTC().toISO(), seriesStart: event.start });
+        const iso = occurrence.toUTC().toISO();
+        if (start + durationMs > from && !removed.has(iso)) {
+            occurrences.push({ ...series, start: iso, seriesStart: event.start });
         }
     }
     return occurrences;
@@ -174,4 +182,52 @@ export function lastOccurrenceDate(start, { frequency, interval, timeZone }, cou
  */
 export function localDate(instant, timeZone) {
     return DateTime.fromISO(instant, { zone: "utc" }).setZone(timeZone).toISODate();
+}
+
+/**
+ * Indique si « start » (ISO UTC) est une occurrence encore présente de la série
+ */
+export function isOccurrence(event, start) {
+    const end = new Date(Date.parse(start) + 1).toISOString();
+    return expandOccurrences(event, start, end).some(occurrence => occurrence.start === start);
+}
+
+/**
+ * Indique s'il reste au moins une occurrence. Une série sans fin en a toujours une.
+ */
+export function hasRemainingOccurrences(event) {
+    const last = event.recurrence && untilInstant(event.recurrence);
+    if (!last) return true;
+    return expandOccurrences(event, event.start, last.plus({ milliseconds: 1 }).toUTC().toISO()).length > 0;
+}
+
+/**
+ * Recalcule les occurrences retirées quand la série est modifiée.
+ * Si seul le début change (même fréquence, intervalle et fuseau), chaque exception suit son
+ * occurrence : la 3e occurrence retirée reste la 3e, à sa nouvelle date. Si la règle change,
+ * les anciennes dates ne correspondent plus à rien et les exceptions sont abandonnées.
+ * @param {{ start: string, recurrence: ?Object }} before Série avant modification
+ * @param {{ start: string, recurrence: ?Object }} after Série après modification
+ * @param {string[]} exceptions Débuts (ISO UTC) des occurrences retirées
+ * @returns {string[]} Exceptions à garder
+ */
+export function remapExceptions(before, after, exceptions) {
+    const previous = before.recurrence;
+    const next = after.recurrence;
+    if (!previous || !next || previous.frequency !== next.frequency
+        || previous.interval !== next.interval || previous.timeZone !== next.timeZone) {
+        return [];
+    }
+    if (before.start === after.start) return exceptions;
+
+    const unit = UNITS[previous.frequency];
+    const oldFirst = firstOccurrence(before.start, previous.timeZone);
+    const newFirst = firstOccurrence(after.start, next.timeZone);
+    return exceptions.flatMap(exception => {
+        const local = firstOccurrence(exception, previous.timeZone);
+        const step = Math.round(local.diff(oldFirst, unit).as(unit));
+        if (occurrenceAt(oldFirst, previous.frequency, step)?.toMillis() !== local.toMillis()) return [];
+        const moved = occurrenceAt(newFirst, next.frequency, step);
+        return moved ? [moved.toUTC().toISO()] : [];
+    });
 }

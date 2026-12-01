@@ -449,8 +449,37 @@ textarea {
 }
 
 /* Répétition d'un rendez-vous ; .form-row impose display: grid, qui l'emporterait sur hidden */
-#recurrence-options[hidden] {
+#recurrence-options[hidden],
+#frequency-field[hidden],
+.edit-scope[hidden] {
   display: none;
+}
+
+.edit-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.edit-scope legend {
+  padding: 0 4px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.edit-scope label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+}
+
+.edit-scope input {
+  width: auto;
 }
 
 .interval-field {
@@ -463,12 +492,6 @@ textarea {
 .interval-field input {
   width: 72px;
   flex: none;
-}
-
-.form-hint {
-  margin: 0;
-  color: #666666;
-  font-size: 0.85rem;
 }
 
 .delete-recurring {

@@ -2,7 +2,8 @@ import { ApplicationError } from "../errors/applicationError.js";
 import { DateTime } from "luxon";
 import { parseIcs, toIcs } from "../ics/ics.js";
 import {
-    DEFAULT_TIME_ZONE, MAX_INTERVAL, isFrequency, isValidTimeZone, localDate, minimumGapMinutes
+    DEFAULT_TIME_ZONE, MAX_INTERVAL, hasRemainingOccurrences, isFrequency, isOccurrence, isValidTimeZone,
+    localDate, minimumGapMinutes, remapExceptions
 } from "../recurrence/recurrence.js";
 
 const editableFields = new Set(["start", "duration", "title", "description", "reminderTime", "recurrence"]);
@@ -260,6 +261,12 @@ export class EventService {
             const merged = { ...current, ...changes };
             checkRecurrence(merged);
             const updated = this.eventRepository.update(calendar, id, merged);
+
+            // Les occurrences déjà retirées suivent la série si elle est décalée
+            const exceptions = this.eventRepository.findExceptions(id);
+            if (exceptions.length > 0) {
+                this.eventRepository.setExceptions(id, remapExceptions(current, updated, exceptions));
+            }
             // Le formulaire renvoie tous les champs : on ne garde que ceux qui ont vraiment changé
             const changedFields = Object.fromEntries(Object.keys(changes)
                 .filter(field => JSON.stringify(current[field]) !== JSON.stringify(updated[field]))
@@ -304,6 +311,99 @@ export class EventService {
                 }
             }
             return deleted;
+        });
+    }
+
+    /**
+     * Vérifie le RDV répété et l'occurrence demandée, dans une transaction déjà ouverte.
+     * @returns {{ series: Object, exceptions: string[], linkedCalendars: Object[] }}
+     */
+    requireOccurrence(userId, calendarId, eventId, occurrenceStart) {
+        this.requireCalendarWrite(userId, calendarId);
+        const series = this.requireEventWrite(userId, calendarId, eventId);
+        if (!series.recurrence) {
+            throw invalidInput("Ce rendez-vous ne se répète pas : modifiez-le directement.");
+        }
+
+        const exceptions = this.eventRepository.findExceptions(eventId);
+        if (!isOccurrence({ ...series, exceptions }, occurrenceStart)) {
+            throw new ApplicationError("EVENT_NOT_FOUND", "Cette occurrence n'existe pas dans la série.");
+        }
+        return { series, exceptions, linkedCalendars: this.eventRepository.findLinkedCalendarAccess(eventId, userId) };
+    }
+
+    /**
+     * Modifie une seule occurrence d'un RDV répété : elle est retirée de la série et remplacée par un
+     * RDV séparé, rattaché aux mêmes calendriers. Les champs absents reprennent ceux de la série.
+     * @param {string} occurrenceStart Début de l'occurrence modifiée (ISO avec fuseau)
+     * @param {Object} data Champs à changer (start, duration, title, description, reminderTime)
+     * @returns {Object} Le nouveau RDV
+     */
+    updateOccurrence(userId, calendarId, eventId, occurrenceStart, data) {
+        this.requireUser(userId);
+        const calendar = parseId(calendarId);
+        const id = parseId(eventId);
+        const occurrence = normalizeStart(occurrenceStart);
+        const changes = validateData(data, true);
+        if (Object.hasOwn(changes, "recurrence")) {
+            throw invalidInput("Une occurrence seule ne peut pas avoir sa propre répétition.");
+        }
+
+        return this.eventRepository.transaction(() => {
+            const { series, linkedCalendars } = this.requireOccurrence(userId, calendar, id, occurrence);
+            const { start, duration, title, description, reminderTime } = series;
+            const detached = { start, duration, title, description, reminderTime, ...changes, recurrence: null };
+            if (!Object.hasOwn(changes, "start")) detached.start = occurrence;
+
+            this.eventRepository.addException(id, occurrence);
+            const created = this.eventRepository.create(calendar, detached);
+            for (const linkedCalendar of linkedCalendars) {
+                this.eventRepository.linkToCalendar(created.id, linkedCalendar.calendarId);
+            }
+
+            for (const linkedCalendar of linkedCalendars) {
+                this.activityService.record(
+                    userId,
+                    linkedCalendar.calendarId,
+                    "event_occurrence_updated",
+                    `Occurrence modifiée : ${created.title}`,
+                    { occurrenceStart: occurrence, event: created },
+                    id
+                );
+            }
+            return created;
+        });
+    }
+
+    /**
+     * Supprime une seule occurrence d'un RDV répété. Si c'était la dernière d'une série qui a une fin,
+     * le RDV est supprimé.
+     * @param {string} occurrenceStart Début de l'occurrence (ISO avec fuseau)
+     * @returns {{ seriesDeleted: boolean }}
+     */
+    deleteOccurrence(userId, calendarId, eventId, occurrenceStart) {
+        this.requireUser(userId);
+        const calendar = parseId(calendarId);
+        const id = parseId(eventId);
+        const occurrence = normalizeStart(occurrenceStart);
+
+        return this.eventRepository.transaction(() => {
+            const { series, exceptions, linkedCalendars } = this.requireOccurrence(userId, calendar, id, occurrence);
+            this.eventRepository.addException(id, occurrence);
+            const seriesDeleted = !hasRemainingOccurrences({ ...series, exceptions: [...exceptions, occurrence] })
+                && this.eventRepository.delete(calendar, id);
+
+            for (const linkedCalendar of linkedCalendars) {
+                this.activityService.record(
+                    userId,
+                    linkedCalendar.calendarId,
+                    "event_occurrence_deleted",
+                    `Occurrence supprimée : ${series.title}`,
+                    { occurrenceStart: occurrence, event: { ...series, start: occurrence } },
+                    id
+                );
+            }
+            return { seriesDeleted };
         });
     }
 
@@ -353,47 +453,68 @@ export class EventService {
         // On repasse par la même validation qu'un rendez-vous créé à la main
         const events = [];
         let skipped = parsed.skipped;
-        for (const event of parsed.events) {
+        parsed.events.forEach((event, index) => {
             try {
                 const valid = validateData(event);
                 checkRecurrence(valid);
-                events.push(valid);
+                events.push({ event: valid, meta: parsed.meta[index] });
             } catch {
                 skipped++;
             }
-        }
+        });
 
         const keyOf = event => `${event.start}|${event.duration}|${event.title}`;
         return this.eventRepository.transaction(() => {
             this.requireCalendarWrite(userId, id);
-            const existing = new Set(this.eventRepository.findAllByCalendar(id).map(keyOf));
+            const existing = new Map(this.eventRepository.findAllByCalendar(id).map(event => [keyOf(event), event]));
 
             let imported = 0;
             let duplicates = 0;
+            let simplified = parsed.simplified;
             const importedEvents = [];
-            for (const event of events) {
+            // UID du fichier -> id de la série chez nous, pour y rattacher les occurrences modifiées
+            const seriesByUid = new Map();
+            const replacedOccurrences = [];
+
+            for (const { event, meta } of events) {
                 const key = keyOf(event);
-                if (existing.has(key)) {
+                let target = existing.get(key);
+                if (target) {
                     duplicates++;
-                    continue;
+                } else {
+                    target = this.eventRepository.create(id, event);
+                    importedEvents.push({
+                        id: target.id,
+                        title: target.title,
+                        start: target.start,
+                        duration: target.duration
+                    });
+                    existing.set(key, target);
+                    imported++;
                 }
-                const created = this.eventRepository.create(id, event);
-                importedEvents.push({
-                    id: created.id,
-                    title: created.title,
-                    start: created.start,
-                    duration: created.duration
-                });
-                existing.add(key);
-                imported++;
+
+                if (target.recurrence) {
+                    for (const exception of meta.exceptions) this.eventRepository.addException(target.id, exception);
+                    if (meta.uid) seriesByUid.set(meta.uid, target.id);
+                }
+                if (meta.recurrenceId) replacedOccurrences.push(meta);
             }
-            const result = { imported, duplicates, skipped, simplified: parsed.simplified };
+
+            // Une occurrence modifiée est importée comme un RDV séparé : on la retire de sa série.
+            // Sans sa série dans le fichier, elle reste un RDV séparé et la série n'est pas touchée.
+            for (const { uid, recurrenceId } of replacedOccurrences) {
+                const seriesId = seriesByUid.get(uid);
+                if (seriesId) this.eventRepository.addException(seriesId, recurrenceId);
+                else simplified++;
+            }
+
+            const result = { imported, duplicates, skipped, simplified };
             this.activityService.record(
                 userId,
                 id,
                 "ics_imported",
                 `Import iCalendar : ${imported} ajouté(s), ${duplicates} doublon(s), ${skipped} ignoré(s), `
-                    + `${parsed.simplified} répétition(s) simplifiée(s)`,
+                    + `${simplified} répétition(s) simplifiée(s)`,
                 { ...result, events: importedEvents }
             );
             return result;

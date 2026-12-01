@@ -95,14 +95,15 @@ Les routes `/calendars/:calendarId/members` sont réservées au `proprietaire` (
 
 #### Export et import iCalendar (.ics)
 
-`GET /calendars/:calendarId/ics` est accessible à tous les membres (y compris `visiteur`) et renvoie le fichier en pièce jointe, nommé d'après l'agenda. Chaque rendez-vous devient un `VEVENT` en UTC, avec un `VALARM` s'il a un rappel. Un rendez-vous répété est écrit avec son fuseau (`DTSTART;TZID=Europe/Paris:…`) et un `RRULE` (`FREQ`, `INTERVAL`, `UNTIL`), pour que les autres agendas gardent la même heure locale après un changement d'heure.
+`GET /calendars/:calendarId/ics` est accessible à tous les membres (y compris `visiteur`) et renvoie le fichier en pièce jointe, nommé d'après l'agenda. Chaque rendez-vous devient un `VEVENT` en UTC, avec un `VALARM` s'il a un rappel. Un rendez-vous répété est écrit avec son fuseau (`DTSTART;TZID=Europe/Paris:…`) et un `RRULE` (`FREQ`, `INTERVAL`, `UNTIL`), pour que les autres agendas gardent la même heure locale après un changement d'heure. Ses occurrences retirées sont écrites en `EXDATE`, et une occurrence modifiée à part est exportée comme le rendez-vous séparé qu'elle est devenue.
 
 `POST /calendars/:calendarId/ics` est réservé au `proprietaire` et aux `editeur`. Le corps est le texte brut du fichier, envoyé avec `Content-Type: text/calendar` (2 Mo au maximum). Le paramètre facultatif `timeZone` sert à lire les heures sans fuseau (`Europe/Paris` par défaut). L'import :
 
 - reprend `DTSTART`, `DTEND` ou `DURATION`, `SUMMARY`, `DESCRIPTION` et le premier rappel `TRIGGER` avant le début ;
 - gère les dates en UTC, avec `TZID`, sans fuseau, ou sur une journée entière (un fuseau Windows inconnu est remplacé par `timeZone`) ;
 - reprend la répétition d'un `RRULE` simple : `FREQ` `DAILY`, `WEEKLY`, `MONTHLY` ou `YEARLY`, avec `INTERVAL`, `UNTIL` ou `COUNT`. Les options `BYDAY`, `BYMONTHDAY` et `BYMONTH` sont acceptées quand elles ne font que redire le jour du début (Google écrit par exemple `FREQ=WEEKLY;BYDAY=MO` pour un rendez-vous du lundi) ;
-- importe une seule fois un rendez-vous dont la répétition ne peut pas être représentée (« le lundi et le mercredi », « le 2e mardi du mois »…), garde la répétition sans ses exceptions (`EXDATE`, `RDATE`), et importe une occurrence modifiée (`RECURRENCE-ID`) comme un rendez-vous séparé : ces cas sont comptés dans `simplified` ;
+- reprend les occurrences retirées (`EXDATE`) et les occurrences modifiées : un `VEVENT` avec `RECURRENCE-ID` devient un rendez-vous séparé, et l'occurrence qu'il remplace est retirée de la série qui a le même `UID` dans le fichier ;
+- importe une seule fois un rendez-vous dont la répétition ne peut pas être représentée (« le lundi et le mercredi », « le 2e mardi du mois »…), ignore les dates ajoutées (`RDATE`), et importe comme simple rendez-vous une occurrence modifiée dont la série n'est pas dans le fichier : ces cas sont comptés dans `simplified` ;
 - ne recrée pas un rendez-vous déjà présent avec le même début, la même durée et le même titre (`duplicates`) ;
 - ignore les `VEVENT` inutilisables, par exemple sans date ou qui finissent avant de commencer (`skipped`).
 
@@ -125,6 +126,8 @@ Ces routes utilisent le cookie `accessToken` obtenu à la connexion. Le calendri
 | `POST` | `/calendars/:calendarId/events` | `201` avec le rendez-vous créé. |
 | `PATCH` | `/calendars/:calendarId/events/:eventId` | `200` avec le rendez-vous mis à jour. |
 | `DELETE` | `/calendars/:calendarId/events/:eventId` | `204`, sans corps. |
+| `PATCH` | `/calendars/:calendarId/events/:eventId/occurrences/:occurrenceStart` | `200` avec le rendez-vous séparé qui remplace cette occurrence. |
+| `DELETE` | `/calendars/:calendarId/events/:eventId/occurrences/:occurrenceStart` | `204`, sans corps : cette occurrence est retirée de la série. |
 
 Exemple de création dans le calendrier `1` :
 
@@ -161,7 +164,16 @@ La réponse contient `id`, `calendarId`, `start`, `duration`, `title`, `descript
 
 Comme dans Google Agenda et la RFC 5545, « tous les mois le 31 » saute les mois qui n'ont pas de 31, et « tous les ans le 29 février » saute les années non bissextiles. Un rendez-vous ne peut pas durer plus longtemps que l'écart entre deux occurrences (`400`).
 
-Une modification (`PATCH`) ou une suppression (`DELETE`) s'applique à toute la série. Pour arrêter une série à partir d'une occurrence (« cette occurrence et les suivantes » dans l'interface), on change son `until` pour la veille de cette occurrence. Il n'est pas encore possible de modifier ou de supprimer une seule occurrence : il faudrait une table d'exceptions.
+Une modification (`PATCH`) ou une suppression (`DELETE`) sur `/events/:eventId` s'applique à toute la série. Pour arrêter une série à partir d'une occurrence (« cette occurrence et les suivantes » dans l'interface), on change son `until` pour la veille de cette occurrence.
+
+Pour une seule occurrence, `:occurrenceStart` est son début en ISO (le `start` renvoyé par la période, par exemple `2026-12-08T09:00:00.000Z`, à encoder dans l'URL) :
+
+- `DELETE …/occurrences/:occurrenceStart` la retire de la série (table `eventException`). Si c'était la dernière occurrence d'une série qui a une fin, le rendez-vous est supprimé ;
+- `PATCH …/occurrences/:occurrenceStart` la retire de la série et crée à sa place un rendez-vous séparé, rattaché aux mêmes calendriers. Le corps accepte `start`, `duration`, `title`, `description` et `reminderTime` ; les champs absents reprennent ceux de la série (et `start` celui de l'occurrence). `recurrence` est refusé.
+
+Une occurrence inexistante ou déjà retirée renvoie `404`, un rendez-vous qui ne se répète pas `400`. Les droits sont les mêmes que pour modifier la série.
+
+Quand la série est décalée (même fréquence, même intervalle, même fuseau), les occurrences retirées la suivent : la 3e occurrence supprimée reste la 3e, à sa nouvelle date. Si la fréquence, l'intervalle ou le fuseau changent, elles sont abandonnées ; les rendez-vous séparés restent.
 
 Pour modifier uniquement le titre, envoyer par exemple `PATCH /calendars/1/events/5` avec `{"title":"Nouveau titre"}`. Les champs absents restent inchangés. Pour effacer une description ou un rappel, envoyer explicitement `null`. Un corps vide ou un champ inconnu est refusé.
 

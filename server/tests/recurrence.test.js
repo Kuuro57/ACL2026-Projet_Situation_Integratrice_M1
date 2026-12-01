@@ -117,7 +117,33 @@ async function fixture(t) {
         return fetch(`${baseUrl}${path}`, { ...options, headers: { ...options.headers, Cookie: cookie } });
     }
 
-    return { database, json, calendar, createEvent, updateEvent, week, rawFetch };
+    const occurrenceUrl = (id, start) => `${eventsUrl}/${id}/occurrences/${encodeURIComponent(start)}`;
+    const updateOccurrence = (id, start, body) => json(occurrenceUrl(id, start), { method: "PATCH", body });
+    const deleteOccurrence = (id, start) => json(occurrenceUrl(id, start), { method: "DELETE" });
+
+    // Un second compte, membre de l'agenda avec le droit donné ; renvoie sa fonction de requête
+    async function member(username, permission) {
+        await json("/users/add", { method: "POST", body: { username, password } });
+        const response = await fetch(`${baseUrl}/users/login`, {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password })
+        });
+        const memberCookie = response.headers.get("set-cookie").split(";")[0];
+        const { id } = database.prepare("SELECT id FROM user WHERE username = ?").get(username);
+        database.prepare(`
+            INSERT INTO calendarUser (calendar_id, user_id, permission_id)
+            SELECT ?, ?, id FROM permissionType WHERE label = ?
+        `).run(calendar.id, id, permission);
+        return (path, method, body) => fetch(`${baseUrl}${path}`, {
+            method,
+            headers: { Cookie: memberCookie, ...(body ? { "Content-Type": "application/json" } : {}) },
+            body: body ? JSON.stringify(body) : undefined
+        });
+    }
+
+    return {
+        database, json, calendar, createEvent, updateEvent, week, rawFetch, updateOccurrence, deleteOccurrence,
+        occurrenceUrl, member
+    };
 }
 
 // Cours tous les mardis à 10h (heure de Paris) à partir du 1er décembre 2026
@@ -247,7 +273,7 @@ test("l'export écrit un RRULE avec le fuseau, et l'import recrée la même sér
     }]);
 });
 
-test("l'import reprend les RRULE simples et simplifie les autres", async t => {
+test("l'import reprend les RRULE simples et EXDATE, et simplifie les autres", async t => {
     const { json, rawFetch, calendar } = await fixture(t);
     const vevent = (summary, start, rule, extra = []) => [
         "BEGIN:VEVENT",
@@ -266,7 +292,7 @@ test("l'import reprend les RRULE simples et simplifie les autres", async t => {
         ...vevent("Quotidien", "20261228T090000", "FREQ=DAILY;UNTIL=20261230T080000Z"),
         // Deux jours par semaine : impossible à représenter, importé une seule fois
         ...vevent("Lundi et mercredi", "20261207T140000", "FREQ=WEEKLY;BYDAY=MO,WE"),
-        // Série avec une date retirée : la répétition est gardée sans l'exception
+        // Série avec une date retirée (EXDATE) : l'occurrence du 15 n'apparaît pas
         ...vevent("Avec exception", "20261208T110000", "FREQ=WEEKLY", ["EXDATE;TZID=Europe/Paris:20261215T110000"]),
         "END:VCALENDAR"
     ].join("\r\n");
@@ -274,7 +300,7 @@ test("l'import reprend les RRULE simples et simplifie les autres", async t => {
     const response = await rawFetch(`/calendars/${calendar.id}/ics`, {
         method: "POST", headers: { "Content-Type": "text/calendar", Accept: "application/json" }, body: text
     });
-    assert.deepEqual(await response.json(), { imported: 4, duplicates: 0, skipped: 0, simplified: 2 });
+    assert.deepEqual(await response.json(), { imported: 4, duplicates: 0, skipped: 0, simplified: 1 });
 
     const month = await json(`/calendars/${calendar.id}/month?date=2026-12-01&timeZone=Europe/Paris`);
     const byTitle = {};
@@ -287,5 +313,176 @@ test("l'import reprend les RRULE simples et simplifie les autres", async t => {
         ["2026-12-28T08:00:00.000Z", "2026-12-29T08:00:00.000Z", "2026-12-30T08:00:00.000Z"]);
     assert.equal(byTitle["Lundi et mercredi"].length, 1);
     assert.equal(byTitle["Lundi et mercredi"][0].recurrence, null);
-    assert.equal(byTitle["Avec exception"].length, 4);
+    assert.deepEqual(byTitle["Avec exception"].map(event => event.start),
+        ["2026-12-08T10:00:00.000Z", "2026-12-22T10:00:00.000Z", "2026-12-29T10:00:00.000Z"]);
 });
+
+// --- Une seule occurrence --------------------------------------------------------------------------
+
+const weekStarts = response => response.data.events.map(event => `${event.title} ${event.start}`);
+
+test("on peut supprimer une seule occurrence, les autres restent", async t => {
+    const { createEvent, deleteOccurrence, week, json, calendar } = await fixture(t);
+    const { data: event } = await createEvent(weeklyCourse);
+
+    const { response } = await deleteOccurrence(event.id, "2026-12-08T09:00:00.000Z");
+    assert.equal(response.status, 204);
+    assert.deepEqual((await week("2026-12-08")).data.events, []);
+    assert.deepEqual(weekStarts(await week("2026-12-01")), ["Cours 2026-12-01T09:00:00.000Z"]);
+    assert.deepEqual(weekStarts(await week("2026-12-15")), ["Cours 2026-12-15T09:00:00.000Z"]);
+
+    // Déjà supprimée, jamais existé, mal écrite, ou rdv qui ne se répète pas
+    assert.equal((await deleteOccurrence(event.id, "2026-12-08T09:00:00.000Z")).response.status, 404);
+    assert.equal((await deleteOccurrence(event.id, "2026-12-09T09:00:00.000Z")).response.status, 404);
+    assert.equal((await deleteOccurrence(event.id, "hier")).response.status, 400);
+    const { data: single } = await createEvent({ start: "2026-12-02T09:00:00Z", duration: 30, title: "Unique" });
+    assert.equal((await deleteOccurrence(single.id, "2026-12-02T09:00:00.000Z")).response.status, 400);
+
+    const history = await json(`/calendars/${calendar.id}/history`);
+    const removed = history.data.find(activity => activity.action === "event_occurrence_deleted");
+    assert.equal(removed.details.occurrenceStart, "2026-12-08T09:00:00.000Z");
+});
+
+test("modifier une seule occurrence la remplace par un rendez-vous séparé", async t => {
+    const { createEvent, updateOccurrence, week, json, calendar } = await fixture(t);
+    const { data: event } = await createEvent({ ...weeklyCourse, description: "Salle B", reminderTime: 15 });
+
+    // Le cours du 8 est décalé à 14h et change de titre ; le reste vient de la série
+    const { response, data } = await updateOccurrence(event.id, "2026-12-08T09:00:00.000Z", {
+        start: "2026-12-08T13:00:00Z", title: "Cours (rattrapage)"
+    });
+    assert.equal(response.status, 200);
+    assert.notEqual(data.id, event.id);
+    assert.deepEqual(
+        { start: data.start, duration: data.duration, title: data.title, description: data.description,
+            reminderTime: data.reminderTime, recurrence: data.recurrence },
+        { start: "2026-12-08T13:00:00.000Z", duration: 90, title: "Cours (rattrapage)", description: "Salle B",
+            reminderTime: 15, recurrence: null }
+    );
+
+    assert.deepEqual(weekStarts(await week("2026-12-08")), ["Cours (rattrapage) 2026-12-08T13:00:00.000Z"]);
+    assert.deepEqual(weekStarts(await week("2026-12-15")), ["Cours 2026-12-15T09:00:00.000Z"]);
+
+    // Sans start, l'occurrence garde son horaire
+    const kept = await updateOccurrence(event.id, "2026-12-15T09:00:00.000Z", { title: "Cours annulé ?" });
+    assert.equal(kept.data.start, "2026-12-15T09:00:00.000Z");
+
+    // Une occurrence seule ne peut pas avoir de répétition
+    const withRecurrence = await updateOccurrence(event.id, "2026-12-22T09:00:00.000Z", {
+        recurrence: { frequency: "jour" }
+    });
+    assert.equal(withRecurrence.response.status, 400);
+
+    const history = await json(`/calendars/${calendar.id}/history`);
+    const updated = history.data.filter(activity => activity.action === "event_occurrence_updated");
+    assert.equal(updated.length, 2);
+});
+
+test("les occurrences retirées suivent la série quand elle est décalée", async t => {
+    const { createEvent, deleteOccurrence, updateEvent, week } = await fixture(t);
+    const { data: event } = await createEvent(weeklyCourse);
+    await deleteOccurrence(event.id, "2026-12-08T09:00:00.000Z");
+
+    // La série passe du mardi 10h au mercredi 11h : le cours retiré est celui du mercredi 9
+    await updateEvent(event.id, { start: "2026-12-02T10:00:00Z" });
+    assert.deepEqual(weekStarts(await week("2026-12-08")), []);
+    assert.deepEqual(weekStarts(await week("2026-12-15")), ["Cours 2026-12-16T10:00:00.000Z"]);
+
+    // Changer la règle (toutes les semaines -> tous les jours) abandonne les anciennes exceptions
+    await updateEvent(event.id, { recurrence: { ...weeklyCourse.recurrence, frequency: "jour" } });
+    assert.equal((await week("2026-12-08")).data.events.length, 7);
+});
+
+test("supprimer la dernière occurrence d'une série qui a une fin supprime le rendez-vous", async t => {
+    const { createEvent, deleteOccurrence, database } = await fixture(t);
+    const { data: event } = await createEvent({
+        ...weeklyCourse, recurrence: { ...weeklyCourse.recurrence, until: "2026-12-08" }
+    });
+
+    await deleteOccurrence(event.id, "2026-12-01T09:00:00.000Z");
+    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM event").get().count, 1);
+    await deleteOccurrence(event.id, "2026-12-08T09:00:00.000Z");
+    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM event").get().count, 0);
+    assert.equal(database.prepare("SELECT COUNT(*) AS count FROM eventException").get().count, 0);
+});
+
+test("un visiteur ne peut ni modifier ni supprimer une occurrence", async t => {
+    const { createEvent, occurrenceUrl, member, week } = await fixture(t);
+    const { data: event } = await createEvent(weeklyCourse);
+    const asVisitor = await member("visitor", "visiteur");
+
+    const url = occurrenceUrl(event.id, "2026-12-08T09:00:00.000Z");
+    assert.equal((await asVisitor(url, "DELETE")).status, 403);
+    assert.equal((await asVisitor(url, "PATCH", { title: "Piraté" })).status, 403);
+    assert.equal((await week("2026-12-08")).data.events.length, 1);
+});
+
+test("l'export écrit EXDATE et l'occurrence modifiée ; le réimport donne les mêmes occurrences", async t => {
+    const { createEvent, deleteOccurrence, updateOccurrence, json, rawFetch, calendar } = await fixture(t);
+    const { data: event } = await createEvent(weeklyCourse);
+    await deleteOccurrence(event.id, "2026-12-08T09:00:00.000Z");
+    await updateOccurrence(event.id, "2026-12-15T09:00:00.000Z", { start: "2026-12-16T09:00:00Z" });
+
+    const text = await (await rawFetch(`/calendars/${calendar.id}/ics`)).text();
+    const lines = text.split("\r\n");
+    assert.ok(lines.includes("EXDATE;TZID=Europe/Paris:20261208T100000"));
+    assert.ok(lines.includes("EXDATE;TZID=Europe/Paris:20261215T100000"));
+    assert.ok(lines.includes("DTSTART:20261216T090000Z"));
+
+    const other = (await json("/calendars", { method: "POST", body: { name: "Copie" } })).data;
+    const imported = await rawFetch(`/calendars/${other.id}/ics`, {
+        method: "POST", headers: { "Content-Type": "text/calendar", Accept: "application/json" }, body: text
+    });
+    assert.deepEqual(await imported.json(), { imported: 2, duplicates: 0, skipped: 0, simplified: 0 });
+
+    const monthOf = async id => (await json(`/calendars/${id}/month?date=2026-12-01&timeZone=Europe/Paris`))
+        .data.events.map(item => item.start);
+    assert.deepEqual(await monthOf(other.id), await monthOf(calendar.id));
+    assert.deepEqual(await monthOf(other.id), [
+        "2026-12-01T09:00:00.000Z", "2026-12-16T09:00:00.000Z", "2026-12-22T09:00:00.000Z", "2026-12-29T09:00:00.000Z"
+    ]);
+});
+
+test("l'import relie une occurrence modifiée (RECURRENCE-ID) à sa série par l'UID", async t => {
+    const { json, rawFetch, calendar } = await fixture(t);
+    // Comme Google : l'occurrence modifiée est un VEVENT à part, avec le même UID que la série
+    const text = [
+        "BEGIN:VCALENDAR",
+        "BEGIN:VEVENT",
+        "UID:abc@google.com",
+        "RECURRENCE-ID;TZID=Europe/Paris:20261208T100000",
+        "DTSTART;TZID=Europe/Paris:20261208T160000",
+        "DTEND;TZID=Europe/Paris:20261208T170000",
+        "SUMMARY:Cours déplacé",
+        "END:VEVENT",
+        "BEGIN:VEVENT",
+        "UID:abc@google.com",
+        "DTSTART;TZID=Europe/Paris:20261201T100000",
+        "DTEND;TZID=Europe/Paris:20261201T110000",
+        "RRULE:FREQ=WEEKLY;COUNT=3",
+        "SUMMARY:Cours",
+        "END:VEVENT",
+        "BEGIN:VEVENT",
+        "UID:orpheline@google.com",
+        "RECURRENCE-ID:20261210T090000Z",
+        "DTSTART:20261210T130000Z",
+        "DURATION:PT1H",
+        "SUMMARY:Sans sa série",
+        "END:VEVENT",
+        "END:VCALENDAR"
+    ].join("\r\n");
+
+    const response = await rawFetch(`/calendars/${calendar.id}/ics`, {
+        method: "POST", headers: { "Content-Type": "text/calendar", Accept: "application/json" }, body: text
+    });
+    assert.deepEqual(await response.json(), { imported: 3, duplicates: 0, skipped: 0, simplified: 1 });
+
+    const month = await json(`/calendars/${calendar.id}/month?date=2026-12-01&timeZone=Europe/Paris`);
+    assert.deepEqual(month.data.events.map(event => `${event.title} ${event.start}`), [
+        "Cours 2026-12-01T09:00:00.000Z",
+        "Cours déplacé 2026-12-08T15:00:00.000Z",
+        "Sans sa série 2026-12-10T13:00:00.000Z",
+        "Cours 2026-12-15T09:00:00.000Z"
+    ]);
+});
+

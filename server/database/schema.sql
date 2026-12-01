@@ -87,6 +87,15 @@ CREATE TABLE frequency2Event (
   FOREIGN KEY (event_id) REFERENCES event(id) ON DELETE CASCADE
 );
 
+-- Occurrences retirees d'un rendez-vous repete (supprimees, ou modifiees a part : la version
+-- modifiee devient un rendez-vous separe)
+CREATE TABLE eventException (
+  event_id INTEGER NOT NULL,
+  occurrence_start TEXT NOT NULL, -- Debut (ISO UTC) de l'occurrence retiree de la serie
+  PRIMARY KEY (event_id, occurrence_start),
+  FOREIGN KEY (event_id) REFERENCES event(id) ON DELETE CASCADE
+);
+
 CREATE TABLE calendar2Event (
   calendar_id INTEGER NOT NULL,
   event_id INTEGER NOT NULL,

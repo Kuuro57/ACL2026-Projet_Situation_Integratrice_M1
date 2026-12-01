@@ -58,6 +58,12 @@
       <form id="event-form" novalidate>
         <h2 id="event-dialog-title">Nouveau rendez-vous</h2>
 
+        <fieldset id="edit-scope" class="edit-scope" hidden>
+          <legend>Ce rendez-vous se répète. Modifier :</legend>
+          <label><input type="radio" name="scope" value="occurrence" checked /> Cette occurrence</label>
+          <label><input type="radio" name="scope" value="series" /> Toute la série</label>
+        </fieldset>
+
         <div class="form-field">
           <label for="event-title">Titre</label>
           <input id="event-title" name="title" type="text" required />
@@ -74,7 +80,7 @@
           </div>
         </div>
 
-        <div class="form-field">
+        <div id="frequency-field" class="form-field">
           <label for="event-frequency">Répétition</label>
           <select id="event-frequency" name="frequency">
             <option value="">Ne se répète pas</option>
@@ -99,10 +105,6 @@
             <input id="event-until" name="until" type="date" />
           </div>
         </div>
-
-        <p id="recurrence-hint" class="form-hint" hidden>
-          Ce rendez-vous se répète : les modifications s'appliquent à toute la série.
-        </p>
 
         <div class="form-field">
           <label for="event-description">Description (facultative)</label>
@@ -137,6 +139,7 @@
         <p id="delete-recurring-text"></p>
         <p id="delete-recurring-message" role="alert" aria-live="polite"></p>
         <div class="delete-recurring-actions">
+          <button type="button" id="delete-occurrence" class="button-danger">Cette occurrence uniquement</button>
           <button type="button" id="delete-following" class="button-danger">Cette occurrence et les suivantes</button>
           <button type="button" id="delete-series" class="button-danger">Toute la série</button>
           <button type="button" id="delete-recurring-cancel" class="button-secondary">Annuler</button>

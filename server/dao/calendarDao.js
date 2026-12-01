@@ -247,4 +247,18 @@ export class CalendarDAO {
 
         return result.changes > 0;
     }
+
+    /**
+     * Occurrences retirées de plusieurs RDV répétés, en une requête
+     * @param {number[]} eventIds Identifiants des RDV
+     * @returns {{ event_id: number, occurrence_start: string }[]} Lignes triées par date
+     */
+    findExceptionsFor(eventIds) {
+        if (eventIds.length === 0) return [];
+        return this.database.prepare(`
+            SELECT event_id, occurrence_start FROM eventException
+            WHERE event_id IN (SELECT value FROM json_each(?))
+            ORDER BY event_id, occurrence_start
+        `).all(JSON.stringify(eventIds));
+    }
 }

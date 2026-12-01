@@ -1,4 +1,5 @@
 import { recurrenceFromRow } from "../recurrence/recurrence.js";
+import { withExceptions } from "./eventRepository.js";
 
 /**
  * Convertit une ligne du DAO en calendrier
@@ -96,7 +97,10 @@ export class CalendarRepository {
      * description: ?string, reminderTime: ?number }[]} Rendez-vous triés par date de début
      */
     findEvents(calendarId, start, end) {
-        return this.calendarDao.findEvents(calendarId, start, end).map(toEvent);
+        return withExceptions(
+            this.calendarDao.findEvents(calendarId, start, end).map(toEvent),
+            ids => this.calendarDao.findExceptionsFor(ids)
+        );
     }
 
     /**

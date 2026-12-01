@@ -155,4 +155,48 @@ export class EventDAO {
             throw new Error(`La fréquence ${frequency} est absente de la table frequency.`);
         }
     }
+
+    /**
+     * Occurrences retirées de plusieurs RDV répétés, en une requête
+     * @param {number[]} eventIds Identifiants des RDV
+     * @returns {{ event_id: number, occurrence_start: string }[]} Lignes triées par date
+     */
+    findExceptionsFor(eventIds) {
+        if (eventIds.length === 0) return [];
+        return this.database.prepare(`
+            SELECT event_id, occurrence_start FROM eventException
+            WHERE event_id IN (SELECT value FROM json_each(?))
+            ORDER BY event_id, occurrence_start
+        `).all(JSON.stringify(eventIds));
+    }
+
+    /**
+     * Retire une occurrence de la série (sans effet si elle l'est déjà)
+     * @param {number} eventId Identifiant du RDV répété
+     * @param {string} occurrenceStart Début de l'occurrence, ISO UTC
+     */
+    addException(eventId, occurrenceStart) {
+        this.database.prepare(`
+            INSERT OR IGNORE INTO eventException (event_id, occurrence_start) VALUES (?, ?)
+        `).run(eventId, occurrenceStart);
+    }
+
+    /**
+     * Remplace toutes les occurrences retirées de la série
+     * @param {number} eventId Identifiant du RDV répété
+     * @param {string[]} occurrenceStarts Débuts des occurrences, ISO UTC
+     */
+    setExceptions(eventId, occurrenceStarts) {
+        this.database.prepare("DELETE FROM eventException WHERE event_id = ?").run(eventId);
+        for (const start of occurrenceStarts) this.addException(eventId, start);
+    }
+
+    /**
+     * Rattache un RDV à un calendrier de plus (sans effet s'il y est déjà)
+     */
+    linkToCalendar(eventId, calendarId) {
+        this.database.prepare(`
+            INSERT OR IGNORE INTO calendar2Event (calendar_id, event_id) VALUES (?, ?)
+        `).run(calendarId, eventId);
+    }
 }

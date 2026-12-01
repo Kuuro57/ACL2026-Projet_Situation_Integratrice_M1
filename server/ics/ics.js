@@ -5,8 +5,11 @@ import { lastOccurrenceDate, untilInstant } from "../recurrence/recurrence.js";
  * Conversion entre nos rendez-vous et le format iCalendar (RFC 5545).
  * On ne gère que ce que notre modèle sait stocker : début, durée, titre, description, un rappel
  * et une répétition simple (RRULE tous les N jours / semaines / mois / ans, avec UNTIL ou COUNT).
- * Une répétition plus riche (« le lundi et le mercredi », « le 2e mardi »…) ou avec des exceptions
- * (EXDATE, RECURRENCE-ID) ne peut pas être reprise telle quelle : l'import la compte dans « simplified ».
+ * Les occurrences retirées d'une série s'écrivent en EXDATE. Une occurrence modifiée à part est chez
+ * nous un RDV séparé : elle est exportée comme tel, et à l'import un VEVENT avec RECURRENCE-ID
+ * devient un RDV séparé plus une exception sur sa série (retrouvée par son UID).
+ * Une répétition plus riche (« le lundi et le mercredi », « le 2e mardi »…) ou avec des dates
+ * ajoutées (RDATE) ne peut pas être reprise telle quelle : l'import la compte dans « simplified ».
  */
 
 // Nos fréquences <-> FREQ d'un RRULE
@@ -64,14 +67,16 @@ function formatUtc(date) {
 // Un RDV répété garde son heure locale : on écrit DTSTART avec son fuseau (TZID), sinon les
 // autres agendas répéteraient l'heure UTC et le RDV se décalerait d'une heure au changement d'heure.
 // Le fuseau IANA est écrit sans bloc VTIMEZONE, ce que Google, Apple et Thunderbird acceptent.
+// NOM:20261201T090000Z, ou NOM;TZID=Europe/Paris:20261201T100000 pour un RDV répété
+function formatDate(name, date, timeZone) {
+    if (!timeZone || timeZone === "UTC") return `${name}:${formatUtc(date)}`;
+    const local = DateTime.fromISO(date, { zone: "utc" }).setZone(timeZone).toFormat("yyyyMMdd'T'HHmmss");
+    return `${name};TZID=${timeZone}:${local}`;
+}
+
 function formatDates(event, end) {
     const timeZone = event.recurrence?.timeZone;
-    if (!timeZone || timeZone === "UTC") {
-        return [`DTSTART:${formatUtc(event.start)}`, `DTEND:${formatUtc(end)}`];
-    }
-
-    const local = date => DateTime.fromISO(date, { zone: "utc" }).setZone(timeZone).toFormat("yyyyMMdd'T'HHmmss");
-    return [`DTSTART;TZID=${timeZone}:${local(event.start)}`, `DTEND;TZID=${timeZone}:${local(end)}`];
+    return [formatDate("DTSTART", event.start, timeZone), formatDate("DTEND", end, timeZone)];
 }
 
 // FREQ=WEEKLY;INTERVAL=2;UNTIL=20270630T215959Z (UNTIL doit être en UTC quand DTSTART a un TZID)
@@ -112,6 +117,10 @@ export function toIcs(calendar, events, now = new Date()) {
         );
         if (event.recurrence) {
             lines.push(`RRULE:${formatRule(event.recurrence)}`);
+            // Même format que DTSTART, comme le demande la RFC
+            for (const exception of event.exceptions ?? []) {
+                lines.push(formatDate("EXDATE", exception, event.recurrence.timeZone));
+            }
         }
         if (event.description) {
             lines.push(`DESCRIPTION:${escapeText(event.description)}`);
@@ -249,8 +258,23 @@ function parseReminder(alarms) {
     return null;
 }
 
+// Début d'occurrence (ISO UTC) désigné par EXDATE ou RECURRENCE-ID. Une date seule (VALUE=DATE)
+// dans une série à heure fixe désigne l'occurrence de ce jour-là, à l'heure de la série.
+function parseOccurrenceDate(property, value, start, defaultZone) {
+    const date = parseDate({ value, params: property.params }, defaultZone);
+    if (!date) return null;
+    if (!date.allDay || start.allDay) return date.date.toUTC().toISO();
+
+    const { hour, minute, second } = start.date;
+    return DateTime.fromObject(
+        { year: date.date.year, month: date.date.month, day: date.date.day, hour, minute, second },
+        { zone: start.zone }
+    ).toUTC().toISO();
+}
+
 // Construit un rendez-vous à partir des propriétés d'un VEVENT, ou null s'il est inutilisable.
 // simplified vaut true quand la répétition du fichier n'a pas pu être reprise exactement.
+// uid, recurrenceId et exceptions servent à relier les occurrences modifiées à leur série.
 function toEvent(properties, alarms, defaultZone) {
     const title = properties.SUMMARY ? unescapeText(properties.SUMMARY.value).trim() : "";
     const start = properties.DTSTART && parseDate(properties.DTSTART, defaultZone);
@@ -268,12 +292,20 @@ function toEvent(properties, alarms, defaultZone) {
     }
     if (!Number.isSafeInteger(duration) || duration <= 0) return null;
 
-    // RECURRENCE-ID : occurrence modifiée d'une série, importée comme un RDV séparé.
-    // EXDATE / RDATE : dates retirées ou ajoutées à la série, que notre modèle ne sait pas stocker.
+    // RDATE : dates ajoutées à la série, que notre modèle ne sait pas stocker
     const recurrence = properties.RRULE ? parseRule(properties.RRULE.value, start) : null;
-    const simplified = Boolean(properties.RRULE && !recurrence)
-        || Boolean(recurrence && (properties.EXDATE || properties.RDATE))
-        || Boolean(properties["RECURRENCE-ID"]);
+    const simplified = Boolean(properties.RRULE && !recurrence) || Boolean(recurrence && properties.RDATE);
+
+    // Une ligne EXDATE peut contenir plusieurs dates séparées par des virgules
+    const exceptions = recurrence
+        ? [...new Set((properties.EXDATE ?? []).flatMap(property => property.value.split(",")
+            .map(value => parseOccurrenceDate(property, value.trim(), start, defaultZone))
+            .filter(Boolean)))]
+        : [];
+    const recurrenceIdProperty = properties["RECURRENCE-ID"];
+    const recurrenceId = recurrenceIdProperty
+        ? parseOccurrenceDate(recurrenceIdProperty, recurrenceIdProperty.value.trim(), start, defaultZone)
+        : null;
 
     const description = properties.DESCRIPTION ? unescapeText(properties.DESCRIPTION.value).trim() : "";
     return {
@@ -285,6 +317,7 @@ function toEvent(properties, alarms, defaultZone) {
             reminderTime: parseReminder(alarms),
             recurrence
         },
+        meta: { uid: properties.UID?.value.trim() || null, recurrenceId, exceptions },
         simplified
     };
 }
@@ -294,14 +327,18 @@ function toEvent(properties, alarms, defaultZone) {
  * @param {string} text Contenu du fichier
  * @param {string} [defaultZone="Europe/Paris"] Fuseau des heures sans fuseau précisé
  * @returns {{ events: { start: string, duration: number, title: string, description: ?string,
- * reminderTime: ?number, recurrence: ?Object }[], skipped: number, simplified: number } | null}
- * null si ce n'est pas un fichier iCalendar ; simplified compte les répétitions reprises incomplètement
+ * reminderTime: ?number, recurrence: ?Object }[], meta: { uid: ?string, recurrenceId: ?string,
+ * exceptions: string[] }[], skipped: number, simplified: number } | null}
+ * null si ce n'est pas un fichier iCalendar. meta[i] accompagne events[i] : UID du VEVENT, occurrence
+ * qu'il remplace (RECURRENCE-ID) et occurrences retirées (EXDATE). simplified compte les répétitions
+ * reprises incomplètement.
  */
 export function parseIcs(text, defaultZone = "Europe/Paris") {
     const lines = unfoldLines(text);
     if (!lines.some(line => line.trim().toUpperCase() === "BEGIN:VCALENDAR")) return null;
 
     const events = [];
+    const meta = [];
     let skipped = 0;
     let simplified = 0;
     // Pile des composants ouverts : on ne lit que les propriétés directement dans VEVENT ou VALARM
@@ -331,6 +368,7 @@ export function parseIcs(text, defaultZone = "Europe/Paris") {
                 const result = toEvent(properties, alarms, defaultZone);
                 if (result) {
                     events.push(result.event);
+                    meta.push(result.meta);
                     if (result.simplified) simplified++;
                 } else {
                     skipped++;
@@ -341,13 +379,15 @@ export function parseIcs(text, defaultZone = "Europe/Paris") {
         }
 
         const current = stack.at(-1);
-        // Une propriété répétée garde sa première valeur
-        if (current === "VEVENT" && properties && !properties[property.name]) {
+        // EXDATE peut être répété ; les autres propriétés gardent leur première valeur
+        if (current === "VEVENT" && properties && property.name === "EXDATE") {
+            (properties.EXDATE ??= []).push(property);
+        } else if (current === "VEVENT" && properties && !properties[property.name]) {
             properties[property.name] = property;
         } else if (current === "VALARM" && stack.at(-2) === "VEVENT" && alarms.length > 0) {
             alarms.at(-1)[property.name] ??= property;
         }
     }
 
-    return { events, skipped, simplified };
+    return { events, meta, skipped, simplified };
 }

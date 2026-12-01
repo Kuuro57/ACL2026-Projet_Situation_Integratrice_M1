@@ -17,12 +17,14 @@ const eventDialogTitle = document.querySelector("#event-dialog-title");
 const submitButton = document.querySelector("#event-submit");
 const deleteButton = document.querySelector("#event-delete");
 const recurrenceOptions = document.querySelector("#recurrence-options");
-const recurrenceHint = document.querySelector("#recurrence-hint");
+const editScope = document.querySelector("#edit-scope");
+const frequencyField = document.querySelector("#frequency-field");
 const intervalPrefix = document.querySelector("#event-interval-prefix");
 const intervalUnit = document.querySelector("#event-interval-unit");
 const deleteRecurringDialog = document.querySelector("#delete-recurring-dialog");
 const deleteRecurringText = document.querySelector("#delete-recurring-text");
 const deleteRecurringMessage = document.querySelector("#delete-recurring-message");
+const deleteOccurrenceButton = document.querySelector("#delete-occurrence");
 const deleteFollowingButton = document.querySelector("#delete-following");
 const deleteSeriesButton = document.querySelector("#delete-series");
 const calendarNameLabel = document.querySelector("#calendar-name");
@@ -569,7 +571,8 @@ function openEventDialog(event = null, start = null) {
     eventDialogTitle.textContent = event ? "Modifier le rendez-vous" : "Nouveau rendez-vous";
     submitButton.textContent = event ? "Enregistrer" : "Ajouter";
     deleteButton.hidden = !event;
-    recurrenceHint.hidden = !event?.recurrence;
+    // Sur un rdv répété, on choisit de modifier cette occurrence (par défaut) ou toute la série
+    editScope.hidden = !event?.recurrence;
 
     const fields = eventForm.elements;
     fields.frequency.value = event?.recurrence?.frequency ?? "";
@@ -598,12 +601,20 @@ function openEventDialog(event = null, start = null) {
     fields.title.focus();
 }
 
-// Affiche l'intervalle et la date de fin seulement quand le rdv se répète
+// Vrai si on modifie une seule occurrence d'un rdv répété
+function editingSingleOccurrence() {
+    return Boolean(editedEvent?.recurrence) && eventForm.elements.scope.value === "occurrence";
+}
+
+// Affiche l'intervalle et la date de fin seulement quand le rdv se répète.
+// Une occurrence modifiée seule devient un rdv à part : elle n'a pas de répétition à choisir.
 function updateRecurrenceFields() {
     const fields = eventForm.elements;
     const frequency = fields.frequency.value;
-    recurrenceOptions.hidden = !frequency;
-    if (!frequency) return;
+    const single = editingSingleOccurrence();
+    frequencyField.hidden = single;
+    recurrenceOptions.hidden = single || !frequency;
+    if (single || !frequency) return;
 
     const interval = Number(fields.interval.value);
     intervalPrefix.textContent = frequency === "semaine" ? "Toutes les" : "Tous les";
@@ -657,35 +668,42 @@ async function submitEvent(submit) {
         return;
     }
 
-    const recurrence = readRecurrence(form);
-    if (typeof recurrence === "string") {
-        eventFormMessage.textContent = recurrence;
-        return;
+    const fields = {
+        start: start.toISOString(),
+        duration: (end - start) / 60000,
+        title,
+        description: form.get("description").trim() || null,
+        reminderTime: form.get("reminderTime") ? Number(form.get("reminderTime")) : null
+    };
+    const eventsUrl = `/calendars/${encodeURIComponent(calendarId)}/events`;
+    let url = eventsUrl;
+    let body = fields;
+
+    if (editingSingleOccurrence()) {
+        // L'occurrence est retirée de la série et remplacée par un rdv séparé
+        url = `${eventsUrl}/${editedEvent.id}/occurrences/${encodeURIComponent(editedEvent.start)}`;
+    } else {
+        const recurrence = readRecurrence(form);
+        if (typeof recurrence === "string") {
+            eventFormMessage.textContent = recurrence;
+            return;
+        }
+
+        // Toute la série est décalée du même écart que l'occurrence modifiée.
+        // Si la répétition est retirée, on garde le rdv à la date de l'occurrence modifiée.
+        const seriesStart = editedEvent?.seriesStart && recurrence
+            ? new Date(new Date(editedEvent.seriesStart).getTime() + (start - new Date(editedEvent.start)))
+            : start;
+        if (editedEvent) url = `${eventsUrl}/${editedEvent.id}`;
+        body = { ...fields, start: seriesStart.toISOString(), recurrence };
     }
-
-    // On modifie une occurrence : toute la série est décalée du même écart que cette occurrence.
-    // Si la répétition est retirée, on garde le rdv à la date de l'occurrence modifiée.
-    const seriesStart = editedEvent?.seriesStart && recurrence
-        ? new Date(new Date(editedEvent.seriesStart).getTime() + (start - new Date(editedEvent.start)))
-        : start;
-
-    const url = editedEvent
-        ? `/calendars/${encodeURIComponent(calendarId)}/events/${editedEvent.id}`
-        : `/calendars/${encodeURIComponent(calendarId)}/events`;
 
     submitButton.disabled = true;
     try {
         const response = await fetch(url, {
             method: editedEvent ? "PATCH" : "POST",
             headers: { "Content-Type": "application/json", "Accept": "application/json" },
-            body: JSON.stringify({
-                start: seriesStart.toISOString(),
-                duration: (end - start) / 60000,
-                title,
-                description: form.get("description").trim() || null,
-                reminderTime: form.get("reminderTime") ? Number(form.get("reminderTime")) : null,
-                recurrence
-            })
+            body: JSON.stringify(body)
         });
         const data = await response.json();
 
@@ -752,25 +770,31 @@ function openDeleteRecurringDialog() {
     deleteRecurringDialog.showModal();
 }
 
-// fromOccurrence : false supprime toute la série, true l'arrête la veille de cette occurrence
-async function deleteRecurring(fromOccurrence) {
-    const buttons = [deleteFollowingButton, deleteSeriesButton];
+// scope : "occurrence" (celle-ci seulement), "following" (celle-ci et les suivantes : la série
+// s'arrête la veille) ou "series" (toute la série)
+async function deleteRecurring(scope) {
+    const buttons = [deleteOccurrenceButton, deleteFollowingButton, deleteSeriesButton];
     for (const button of buttons) button.disabled = true;
     deleteRecurringMessage.textContent = "";
 
     const url = `/calendars/${encodeURIComponent(calendarId)}/events/${editedEvent.id}`;
-    const request = fromOccurrence
-        ? {
+    const requests = {
+        occurrence: () => [
+            `${url}/occurrences/${encodeURIComponent(editedEvent.start)}`,
+            { method: "DELETE", headers: { "Accept": "application/json" } }
+        ],
+        following: () => [url, {
             method: "PATCH",
             headers: { "Content-Type": "application/json", "Accept": "application/json" },
             body: JSON.stringify({
                 recurrence: { ...editedEvent.recurrence, until: dayBefore(editedEvent.start, editedEvent.recurrence.timeZone) }
             })
-        }
-        : { method: "DELETE", headers: { "Accept": "application/json" } };
+        }],
+        series: () => [url, { method: "DELETE", headers: { "Accept": "application/json" } }]
+    };
 
     try {
-        const response = await fetch(url, request);
+        const response = await fetch(...requests[scope]());
         // DELETE réussi : 204 sans corps
         if (!response.ok) {
             const data = await response.json();
@@ -1119,8 +1143,10 @@ eventForm.addEventListener("submit", submitEvent);
 eventForm.elements.start.addEventListener("change", keepEndAfterStart);
 eventForm.elements.frequency.addEventListener("change", updateRecurrenceFields);
 eventForm.elements.interval.addEventListener("input", updateRecurrenceFields);
-deleteFollowingButton.addEventListener("click", () => deleteRecurring(true));
-deleteSeriesButton.addEventListener("click", () => deleteRecurring(false));
+deleteOccurrenceButton.addEventListener("click", () => deleteRecurring("occurrence"));
+deleteFollowingButton.addEventListener("click", () => deleteRecurring("following"));
+deleteSeriesButton.addEventListener("click", () => deleteRecurring("series"));
+for (const radio of eventForm.elements.scope) radio.addEventListener("change", updateRecurrenceFields);
 document.querySelector("#delete-recurring-cancel").addEventListener("click", () => deleteRecurringDialog.close());
 deleteButton.addEventListener("click", deleteEvent);
 document.querySelector("#event-cancel").addEventListener("click", () => eventDialog.close());

@@ -11,6 +11,8 @@ const actionLabels = {
     event_created: "Rendez-vous créé",
     event_updated: "Rendez-vous modifié",
     event_deleted: "Rendez-vous supprimé",
+    event_occurrence_updated: "Occurrence modifiée",
+    event_occurrence_deleted: "Occurrence supprimée",
     ics_imported: "Import iCalendar"
 };
 const fieldLabels = {
@@ -73,7 +75,12 @@ function renderDetails(entry, activity) {
         addDetail(entry, `${details.username} : ${permissionLabel(details.permission.before)} → ${permissionLabel(details.permission.after)}`);
     } else if (action === "member_removed") {
         addDetail(entry, `${details.username} (${permissionLabel(details.permission)})`);
-    } else if (action === "event_created" || action === "event_deleted") {
+    } else if (action === "event_occurrence_updated") {
+        // L'occurrence a été remplacée par un rendez-vous séparé
+        const event = details.event;
+        addDetail(entry, `Occurrence du ${dateFormat.format(new Date(details.occurrenceStart))}`);
+        addDetail(entry, `Remplacée par : ${event.title} — ${dateFormat.format(new Date(event.start))}`);
+    } else if (action === "event_created" || action === "event_deleted" || action === "event_occurrence_deleted") {
         const event = details.event;
         addDetail(entry, `${event.title} — ${dateFormat.format(new Date(event.start))}`);
         if (event.recurrence) addDetail(entry, `Répétition : ${describeRecurrence(event.recurrence)}`);

@@ -81,6 +81,7 @@ test("parseIcs relit ce que toIcs écrit", () => {
             reminderTime: 15,
             recurrence: null
         }],
+        meta: [{ uid: "event-1-calendar-1@acl2026-agenda", recurrenceId: null, exceptions: [] }],
         skipped: 0,
         simplified: 0
     });
