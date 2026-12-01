@@ -56,6 +56,16 @@ export function migrateDatabase(database) {
         }
     }
 
+    // Occurrences retirées d'un rendez-vous répété (voir schema.sql)
+    database.exec(`
+        CREATE TABLE IF NOT EXISTS eventException (
+            event_id INTEGER NOT NULL,
+            occurrence_start TEXT NOT NULL,
+            PRIMARY KEY (event_id, occurrence_start),
+            FOREIGN KEY (event_id) REFERENCES event(id) ON DELETE CASCADE
+        );
+    `);
+
     database.exec(`
         CREATE INDEX IF NOT EXISTS idx_history2Calendar_calendar
             ON history2Calendar (calendar_id, logs_id);

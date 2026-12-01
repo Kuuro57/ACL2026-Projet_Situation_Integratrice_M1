@@ -11,6 +11,8 @@ const actionLabels = {
     event_created: "Rendez-vous créé",
     event_updated: "Rendez-vous modifié",
     event_deleted: "Rendez-vous supprimé",
+    event_occurrence_updated: "Occurrence modifiée",
+    event_occurrence_deleted: "Occurrence supprimée",
     ics_imported: "Import iCalendar"
 };
 const fieldLabels = {
@@ -18,8 +20,10 @@ const fieldLabels = {
     start: "Début",
     duration: "Durée",
     description: "Description",
-    reminderTime: "Rappel"
+    reminderTime: "Rappel",
+    recurrence: "Répétition"
 };
+const recurrenceUnits = { jour: "jours", semaine: "semaines", mois: "mois", annee: "ans" };
 const permissionLabels = {
     proprietaire: "Propriétaire",
     editeur: "Éditeur",
@@ -30,7 +34,17 @@ const dateFormat = new Intl.DateTimeFormat("fr-FR", {
     timeStyle: "short"
 });
 
+// « toutes les 2 semaines jusqu'au 30/06/2027 »
+function describeRecurrence({ frequency, interval, until }) {
+    const every = frequency === "semaine" ? "toutes les" : "tous les";
+    const period = `${every} ${interval > 1 ? `${interval} ` : ""}${recurrenceUnits[frequency] || frequency}`;
+    if (!until) return period;
+    const [year, month, day] = until.split("-").map(Number);
+    return `${period} jusqu'au ${new Date(year, month - 1, day).toLocaleDateString("fr-FR")}`;
+}
+
 function displayValue(value, field) {
+    if (field === "recurrence") return value ? describeRecurrence(value) : "aucune";
     if (value === null || value === undefined || value === "") return "aucun";
     if (field === "start") return dateFormat.format(new Date(value));
     if (field === "duration") return `${value} min`;
@@ -61,9 +75,15 @@ function renderDetails(entry, activity) {
         addDetail(entry, `${details.username} : ${permissionLabel(details.permission.before)} → ${permissionLabel(details.permission.after)}`);
     } else if (action === "member_removed") {
         addDetail(entry, `${details.username} (${permissionLabel(details.permission)})`);
-    } else if (action === "event_created" || action === "event_deleted") {
+    } else if (action === "event_occurrence_updated") {
+        // L'occurrence a été remplacée par un rendez-vous séparé
+        const event = details.event;
+        addDetail(entry, `Occurrence du ${dateFormat.format(new Date(details.occurrenceStart))}`);
+        addDetail(entry, `Remplacée par : ${event.title} — ${dateFormat.format(new Date(event.start))}`);
+    } else if (action === "event_created" || action === "event_deleted" || action === "event_occurrence_deleted") {
         const event = details.event;
         addDetail(entry, `${event.title} — ${dateFormat.format(new Date(event.start))}`);
+        if (event.recurrence) addDetail(entry, `Répétition : ${describeRecurrence(event.recurrence)}`);
     } else if (action === "event_updated") {
         const changes = document.createElement("ul");
         changes.className = "history-changes";

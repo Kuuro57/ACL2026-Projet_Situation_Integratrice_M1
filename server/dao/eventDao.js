@@ -1,3 +1,14 @@
+// Colonnes lues pour un RDV : le RDV, son calendrier et sa répétition éventuelle
+const EVENT_COLUMNS = `
+    event.id, event.start, event.duration, event.title, event.description, event.reminderTime,
+    calendar2Event.calendar_id, frequency.label AS frequency, frequency2Event.repeat_interval,
+    frequency2Event.repeat_until, frequency2Event.time_zone`;
+
+// Un RDV sans répétition n'a pas de ligne dans frequency2Event : on garde ses colonnes à NULL
+const RECURRENCE_JOIN = `
+    LEFT JOIN frequency2Event ON frequency2Event.event_id = event.id
+    LEFT JOIN frequency ON frequency.id = frequency2Event.frequency_id`;
+
 /**
  * Les requêtes SQL des rendez-vous et de leurs liens avec les calendriers.
  */
@@ -36,10 +47,10 @@ export class EventDAO {
      */
     findById(calendarId, eventId) {
         return this.database.prepare(`
-            SELECT event.id, event.start, event.duration, event.title,
-                event.description, event.reminderTime, calendar2Event.calendar_id
+            SELECT ${EVENT_COLUMNS}
             FROM event
             JOIN calendar2Event ON calendar2Event.event_id = event.id
+            ${RECURRENCE_JOIN}
             WHERE calendar2Event.calendar_id = ? AND event.id = ?
         `).get(calendarId, eventId);
     }
@@ -65,10 +76,10 @@ export class EventDAO {
      */
     findAllByCalendar(calendarId) {
         return this.database.prepare(`
-            SELECT event.id, event.start, event.duration, event.title,
-                event.description, event.reminderTime, calendar2Event.calendar_id
+            SELECT ${EVENT_COLUMNS}
             FROM event
             JOIN calendar2Event ON calendar2Event.event_id = event.id
+            ${RECURRENCE_JOIN}
             WHERE calendar2Event.calendar_id = ?
             ORDER BY event.start, event.id
         `).all(calendarId);
@@ -77,7 +88,7 @@ export class EventDAO {
     /**
      * On ajoute le RDV et son lien ensemble, pour ne pas laisser de RDV sans calendrier.
      */
-    create(calendarId, { start, duration, title, description = null, reminderTime = null }) {
+    create(calendarId, { start, duration, title, description = null, reminderTime = null, recurrence = null }) {
         return this.transaction(() => {
             const result = this.database.prepare(`
                 INSERT INTO event (start, duration, title, description, reminderTime)
@@ -87,6 +98,7 @@ export class EventDAO {
             this.database.prepare(`
                 INSERT INTO calendar2Event (calendar_id, event_id) VALUES (?, ?)
             `).run(calendarId, result.lastInsertRowid);
+            this.setRecurrence(result.lastInsertRowid, recurrence);
 
             return this.findById(calendarId, result.lastInsertRowid);
         });
@@ -95,8 +107,8 @@ export class EventDAO {
     /**
      * Le service a déjà fusionné les champs : ici on écrit le RDV complet.
      */
-    update(calendarId, eventId, { start, duration, title, description, reminderTime }) {
-        this.database.prepare(`
+    update(calendarId, eventId, { start, duration, title, description, reminderTime, recurrence = null }) {
+        const result = this.database.prepare(`
             UPDATE event
             SET start = ?, duration = ?, title = ?, description = ?, reminderTime = ?
             WHERE id = ? AND EXISTS (
@@ -104,6 +116,7 @@ export class EventDAO {
                 WHERE calendar_id = ? AND event_id = event.id
             )
         `).run(start, duration, title, description, reminderTime, eventId, calendarId);
+        if (result.changes > 0) this.setRecurrence(eventId, recurrence);
 
         return this.findById(calendarId, eventId);
     }
@@ -121,5 +134,69 @@ export class EventDAO {
         `).run(eventId, calendarId);
 
         return result.changes > 0;
+    }
+
+    /**
+     * Remplace la répétition du RDV (null la retire). Un RDV a au plus une répétition.
+     * @param {number} eventId Identifiant du RDV
+     * @param {?{ frequency: string, interval: number, until: ?string, timeZone: string }} recurrence
+     * Répétition avec until en ISO UTC
+     */
+    setRecurrence(eventId, recurrence) {
+        this.database.prepare("DELETE FROM frequency2Event WHERE event_id = ?").run(eventId);
+        if (!recurrence) return;
+
+        const { frequency, interval, until, timeZone } = recurrence;
+        const result = this.database.prepare(`
+            INSERT INTO frequency2Event (frequency_id, event_id, repeat_interval, repeat_until, time_zone)
+            SELECT id, ?, ?, ?, ? FROM frequency WHERE label = ?
+        `).run(eventId, interval, until, timeZone, frequency);
+        if (result.changes === 0) {
+            throw new Error(`La fréquence ${frequency} est absente de la table frequency.`);
+        }
+    }
+
+    /**
+     * Occurrences retirées de plusieurs RDV répétés, en une requête
+     * @param {number[]} eventIds Identifiants des RDV
+     * @returns {{ event_id: number, occurrence_start: string }[]} Lignes triées par date
+     */
+    findExceptionsFor(eventIds) {
+        if (eventIds.length === 0) return [];
+        return this.database.prepare(`
+            SELECT event_id, occurrence_start FROM eventException
+            WHERE event_id IN (SELECT value FROM json_each(?))
+            ORDER BY event_id, occurrence_start
+        `).all(JSON.stringify(eventIds));
+    }
+
+    /**
+     * Retire une occurrence de la série (sans effet si elle l'est déjà)
+     * @param {number} eventId Identifiant du RDV répété
+     * @param {string} occurrenceStart Début de l'occurrence, ISO UTC
+     */
+    addException(eventId, occurrenceStart) {
+        this.database.prepare(`
+            INSERT OR IGNORE INTO eventException (event_id, occurrence_start) VALUES (?, ?)
+        `).run(eventId, occurrenceStart);
+    }
+
+    /**
+     * Remplace toutes les occurrences retirées de la série
+     * @param {number} eventId Identifiant du RDV répété
+     * @param {string[]} occurrenceStarts Débuts des occurrences, ISO UTC
+     */
+    setExceptions(eventId, occurrenceStarts) {
+        this.database.prepare("DELETE FROM eventException WHERE event_id = ?").run(eventId);
+        for (const start of occurrenceStarts) this.addException(eventId, start);
+    }
+
+    /**
+     * Rattache un RDV à un calendrier de plus (sans effet s'il y est déjà)
+     */
+    linkToCalendar(eventId, calendarId) {
+        this.database.prepare(`
+            INSERT OR IGNORE INTO calendar2Event (calendar_id, event_id) VALUES (?, ?)
+        `).run(calendarId, eventId);
     }
 }
