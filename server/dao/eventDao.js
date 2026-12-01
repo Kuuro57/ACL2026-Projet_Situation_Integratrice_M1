@@ -75,6 +75,61 @@ export class EventDAO {
     }
 
     /**
+     * Recherche les rendez-vous de l'agenda et récupère leur auteur depuis l'historique.
+     */
+    searchByCalendar(calendarId, { query, from, to, limit }) {
+        const conditions = ["calendar2Event.calendar_id = ?"];
+        const values = [calendarId];
+
+        if (query) {
+            const pattern = `%${query.replace(/[!%_]/g, "!$&")}%`;
+            conditions.push(`(
+                event.title LIKE ? ESCAPE '!' COLLATE NOCASE
+                OR COALESCE(event.description, '') LIKE ? ESCAPE '!' COLLATE NOCASE
+            )`);
+            values.push(pattern, pattern);
+        }
+        if (from) {
+            conditions.push("event.start >= ?");
+            values.push(from);
+        }
+        if (to) {
+            conditions.push("event.start < ?");
+            values.push(to);
+        }
+
+        return this.database.prepare(`
+            SELECT event.id, event.start, event.duration, event.title,
+                event.description, event.reminderTime, calendar2Event.calendar_id,
+                (
+                    WITH creator_logs AS (
+                        SELECT creator.actor_username, creator.date, creator.id
+                        FROM logs AS creator
+                        WHERE creator.action = 'event_created' AND creator.event_id = event.id
+                        UNION ALL
+                        SELECT importer.actor_username, importer.date, importer.id
+                        FROM logs AS importer
+                        JOIN json_each(
+                            CASE WHEN json_valid(importer.details) THEN importer.details ELSE '{}' END,
+                            '$.events'
+                        ) AS imported_event
+                        WHERE importer.action = 'ics_imported'
+                            AND CAST(json_extract(imported_event.value, '$.id') AS INTEGER) = event.id
+                    )
+                    SELECT actor_username
+                    FROM creator_logs
+                    ORDER BY date DESC, id DESC
+                    LIMIT 1
+                ) AS creator_username
+            FROM event
+            JOIN calendar2Event ON calendar2Event.event_id = event.id
+            WHERE ${conditions.join(" AND ")}
+            ORDER BY event.start, event.id
+            LIMIT ?
+        `).all(...values, limit);
+    }
+
+    /**
      * On ajoute le RDV et son lien ensemble, pour ne pas laisser de RDV sans calendrier.
      */
     create(calendarId, { start, duration, title, description = null, reminderTime = null }) {

@@ -13,7 +13,8 @@ function toEvent(row) {
         duration: row.duration,
         title: row.title,
         description: row.description,
-        reminderTime: row.reminderTime
+        reminderTime: row.reminderTime,
+        creatorUsername: row.creator_username ?? null
     };
 }
 
@@ -70,6 +71,13 @@ export class EventRepository {
      */
     findAllByCalendar(calendarId) {
         return this.eventDao.findAllByCalendar(calendarId).map(toEvent);
+    }
+
+    /**
+     * Recherche des rendez-vous par texte et/ou intervalle de dates.
+     */
+    searchByCalendar(calendarId, options) {
+        return this.eventDao.searchByCalendar(calendarId, options).map(toEvent);
     }
 
     /**

@@ -7,6 +7,7 @@ const writePermissions = new Set(["proprietaire", "editeur"]);
 const readPermissions = new Set(["proprietaire", "editeur", "visiteur"]);
 // Évite qu'un seul fichier remplisse la base
 const MAX_IMPORTED_EVENTS = 5000;
+const MAX_SEARCH_RESULTS = 10;
 
 function invalidInput(message) {
     return new ApplicationError("INVALID_EVENT_INPUT", message);
@@ -23,6 +24,44 @@ function parseId(value) {
         throw invalidInput("L'identifiant doit être un entier positif.");
     }
     return id;
+}
+
+function parseSearchOptions(options) {
+    if (!options || typeof options !== "object" || Array.isArray(options)
+        || Object.keys(options).some(key => !["q", "from", "to"].includes(key))) {
+        throw invalidInput("Les paramètres acceptés sont q, from et to.");
+    }
+
+    const query = options.q === undefined ? "" : options.q;
+    if (typeof query !== "string" || query.length > 100) {
+        throw invalidInput("La recherche doit contenir au maximum 100 caractères.");
+    }
+    const normalizedQuery = query.trim();
+    if (normalizedQuery && normalizedQuery.length < 2) {
+        throw invalidInput("La recherche doit contenir au moins 2 caractères.");
+    }
+
+    const parseBoundary = (value, name) => {
+        if (value === undefined) return null;
+        if (typeof value !== "string"
+            || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
+            || !Number.isFinite(Date.parse(value))
+            || new Date(value).toISOString() !== value) {
+            throw invalidInput(`La borne ${name} doit être une date ISO UTC valide.`);
+        }
+        return value;
+    };
+
+    const from = parseBoundary(options.from, "from");
+    const to = parseBoundary(options.to, "to");
+    if (!normalizedQuery && !from && !to) {
+        throw invalidInput("Renseignez un texte ou une période pour lancer la recherche.");
+    }
+    if (from && to && from >= to) {
+        throw invalidInput("La borne from doit précéder la borne to.");
+    }
+
+    return { query: normalizedQuery, from, to };
 }
 
 // La date doit préciser son fuseau. On stocke ensuite tout en UTC pour les calendriers.
@@ -200,6 +239,28 @@ export class EventService {
             this.requireCalendarWrite(userId, calendar);
             this.requireEventWrite(userId, calendar, id);
             return this.eventRepository.delete(calendar, id);
+        });
+    }
+
+    /**
+     * Recherche des rendez-vous sur tout l'agenda après vérification des droits de lecture.
+     * @returns {{ events: Object[], hasMore: boolean }}
+     */
+    search(userId, calendarId, options) {
+        this.requireUser(userId);
+        const id = parseId(calendarId);
+        const search = parseSearchOptions(options);
+
+        return this.eventRepository.transaction(() => {
+            this.requireCalendarRead(userId, id);
+            const events = this.eventRepository.searchByCalendar(id, {
+                ...search,
+                limit: MAX_SEARCH_RESULTS + 1
+            });
+            return {
+                events: events.slice(0, MAX_SEARCH_RESULTS),
+                hasMore: events.length > MAX_SEARCH_RESULTS
+            };
         });
     }
 

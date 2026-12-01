@@ -78,6 +78,7 @@ export function createApp({ database, secret }) {
   app
     // Avant la route /:period, sinon « ics » serait lu comme une période
     .get("/calendars/:calendarId/ics", authenticate, eventController.exportIcs)
+    .get("/calendars/:calendarId/events/search", authenticate, eventController.search)
     .post(
       "/calendars/:calendarId/ics",
       authenticate,

@@ -47,6 +47,15 @@ export function createEventController(eventService) {
             }
         },
 
+        search(req, res) {
+            try {
+                const result = eventService.search(res.locals.user?.id, req.params.calendarId, req.query);
+                return res.status(200).json(result);
+            } catch (error) {
+                return respondToError(error, res, "Erreur lors de la recherche des rendez-vous.");
+            }
+        },
+
         // Une suppression réussie renvoie 204, sans corps de réponse.
         delete(req, res) {
             try {
