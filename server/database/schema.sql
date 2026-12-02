@@ -56,6 +56,7 @@ CREATE TABLE event (
   duration INTEGER NOT NULL, -- Duree entiere en minutes
   title TEXT NOT NULL,
   description TEXT,
+  location TEXT,
   reminderTime INTEGER -- Minutes avant le debut, NULL = aucun rappel
 );
 

@@ -92,7 +92,7 @@ function formatRule(recurrence) {
  * Transforme un agenda et ses rendez-vous en fichier .ics
  * @param {{ id: number, name: string }} calendar Agenda exporté
  * @param {{ id: number, start: string, duration: number, title: string, description: ?string,
- * reminderTime: ?number }[]} events Rendez-vous de l'agenda
+ * location: ?string, reminderTime: ?number }[]} events Rendez-vous de l'agenda
  * @param {Date} [now] Date de l'export (DTSTAMP)
  * @returns {string} Contenu du fichier, lignes séparées par CRLF
  */
@@ -124,6 +124,9 @@ export function toIcs(calendar, events, now = new Date()) {
         }
         if (event.description) {
             lines.push(`DESCRIPTION:${escapeText(event.description)}`);
+        }
+        if (event.location) {
+            lines.push(`LOCATION:${escapeText(event.location)}`);
         }
         if (event.reminderTime !== null && event.reminderTime !== undefined) {
             lines.push(
@@ -323,12 +326,14 @@ function toEvent(properties, alarms, defaultZone) {
         : null;
 
     const description = properties.DESCRIPTION ? unescapeText(properties.DESCRIPTION.value).trim() : "";
+    const location = properties.LOCATION ? unescapeText(properties.LOCATION.value).trim() : "";
     return {
         event: {
             start: start.date.toUTC().toISO(),
             duration,
             title: title || "Sans titre",
             description: description || null,
+            location: location || null,
             reminderTime: parseReminder(alarms),
             recurrence
         },
@@ -342,7 +347,7 @@ function toEvent(properties, alarms, defaultZone) {
  * @param {string} text Contenu du fichier
  * @param {string} [defaultZone="Europe/Paris"] Fuseau des heures sans fuseau précisé
  * @returns {{ events: { start: string, duration: number, title: string, description: ?string,
- * reminderTime: ?number, recurrence: ?Object }[], meta: { uid: ?string, recurrenceId: ?string,
+ * location: ?string, reminderTime: ?number, recurrence: ?Object }[], meta: { uid: ?string, recurrenceId: ?string,
  * exceptions: string[] }[], skipped: number, simplified: number } | null}
  * null si ce n'est pas un fichier iCalendar. tooMany vaut true si le fichier a plus de maxEvents VEVENT
  * (la lecture s'arrête alors). meta[i] accompagne events[i] : UID du VEVENT, occurrence

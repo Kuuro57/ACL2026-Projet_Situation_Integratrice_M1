@@ -1,6 +1,6 @@
 // Colonnes lues pour un RDV : le RDV, son calendrier et sa répétition éventuelle
 const EVENT_COLUMNS = `
-    event.id, event.start, event.duration, event.title, event.description, event.reminderTime,
+    event.id, event.start, event.duration, event.title, event.description, event.location, event.reminderTime,
     calendar2Event.calendar_id, frequency.label AS frequency, frequency2Event.repeat_interval,
     frequency2Event.repeat_until, frequency2Event.time_zone`;
 
@@ -170,12 +170,14 @@ export class EventDAO {
     /**
      * On ajoute le RDV et son lien ensemble, pour ne pas laisser de RDV sans calendrier.
      */
-    create(calendarId, { start, duration, title, description = null, reminderTime = null, recurrence = null }) {
+    create(calendarId, {
+        start, duration, title, description = null, location = null, reminderTime = null, recurrence = null
+    }) {
         return this.transaction(() => {
             const result = this.database.prepare(`
-                INSERT INTO event (start, duration, title, description, reminderTime)
-                VALUES (?, ?, ?, ?, ?)
-            `).run(start, duration, title, description, reminderTime);
+                INSERT INTO event (start, duration, title, description, location, reminderTime)
+                VALUES (?, ?, ?, ?, ?, ?)
+            `).run(start, duration, title, description, location, reminderTime);
 
             this.database.prepare(`
                 INSERT INTO calendar2Event (calendar_id, event_id) VALUES (?, ?)
@@ -189,15 +191,17 @@ export class EventDAO {
     /**
      * Le service a déjà fusionné les champs : ici on écrit le RDV complet.
      */
-    update(calendarId, eventId, { start, duration, title, description, reminderTime, recurrence = null }) {
+    update(calendarId, eventId, {
+        start, duration, title, description, location, reminderTime, recurrence = null
+    }) {
         const result = this.database.prepare(`
             UPDATE event
-            SET start = ?, duration = ?, title = ?, description = ?, reminderTime = ?
+            SET start = ?, duration = ?, title = ?, description = ?, location = ?, reminderTime = ?
             WHERE id = ? AND EXISTS (
                 SELECT 1 FROM calendar2Event
                 WHERE calendar_id = ? AND event_id = event.id
             )
-        `).run(start, duration, title, description, reminderTime, eventId, calendarId);
+        `).run(start, duration, title, description, location, reminderTime, eventId, calendarId);
         if (result.changes > 0) this.setRecurrence(eventId, recurrence);
 
         return this.findById(calendarId, eventId);
