@@ -195,6 +195,7 @@ test("the migration adds structured activity columns without losing old log rows
     database.exec(`
         CREATE TABLE user (id TEXT PRIMARY KEY, username TEXT NOT NULL);
         CREATE TABLE calendar (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+        CREATE TABLE event (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
         CREATE TABLE logs (
             id INTEGER PRIMARY KEY,
             user_id TEXT NOT NULL,
@@ -223,6 +224,7 @@ test("the migration adds structured activity columns without losing old log rows
     assert.ok(columns.includes("event_id"));
     assert.ok(columns.includes("details"));
     assert.ok(columns.includes("actor_username"));
+    assert.ok(database.prepare("PRAGMA table_info(event)").all().some(column => column.name === "location"));
     assert.deepEqual(
         database.prepare("SELECT description, action, details, actor_username FROM logs WHERE id = 1").get(),
         {

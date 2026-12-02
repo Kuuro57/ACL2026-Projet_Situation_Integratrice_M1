@@ -22,6 +22,7 @@ test("toIcs écrit un VCALENDAR valide, échappe le texte et coupe les lignes lo
         duration: 90,
         title: "Réunion; équipe, projet",
         description: "Ligne 1\nLigne 2 avec \\ antislash",
+        location: "VG 320, bâtiment; A",
         reminderTime: 15
     }, {
         id: 8,
@@ -29,6 +30,7 @@ test("toIcs écrit un VCALENDAR valide, échappe le texte et coupe les lignes lo
         duration: 30,
         title: "é".repeat(60),
         description: null,
+        location: null,
         reminderTime: null
     }], new Date("2026-11-20T00:00:00.000Z"));
 
@@ -40,6 +42,7 @@ test("toIcs écrit un VCALENDAR valide, échappe le texte et coupe les lignes lo
     assert.ok(lines.includes("DTEND:20261126T110000Z"));
     assert.ok(lines.includes("SUMMARY:Réunion\\; équipe\\, projet"));
     assert.ok(lines.includes("DESCRIPTION:Ligne 1\\nLigne 2 avec \\\\ antislash"));
+    assert.ok(lines.includes("LOCATION:VG 320\\, bâtiment\\; A"));
     assert.ok(lines.includes("TRIGGER:-PT15M"));
     // Une seule alarme : le second rendez-vous n'a pas de rappel
     assert.equal(lines.filter(line => line === "BEGIN:VALARM").length, 1);
@@ -68,6 +71,7 @@ test("parseIcs relit ce que toIcs écrit", () => {
         duration: 90,
         title: "Réunion; équipe, projet " + "x".repeat(80),
         description: "Ligne 1\nLigne 2",
+        location: "VG 320",
         reminderTime: 15
     }];
     const parsed = parseIcs(toIcs({ id: 1, name: "Agenda" }, events));
@@ -78,6 +82,7 @@ test("parseIcs relit ce que toIcs écrit", () => {
             duration: 90,
             title: events[0].title,
             description: "Ligne 1\nLigne 2",
+            location: "VG 320",
             reminderTime: 15,
             recurrence: null
         }],
@@ -100,6 +105,7 @@ test("parseIcs gère TZID, heures flottantes, journées entières, DURATION et f
         "DTSTART;TZID=Europe/Paris:20260710T100000",
         "DTEND;TZID=Europe/Paris:20260710T113000",
         "SUMMARY:Été à Paris",
+        "LOCATION:VG 320",
         "END:VEVENT",
         "BEGIN:VEVENT",
         "DTSTART:20261201T080000",
@@ -121,11 +127,11 @@ test("parseIcs gère TZID, heures flottantes, journées entières, DURATION et f
 
     const { events, skipped } = parseIcs(text, "Europe/Paris");
     assert.equal(skipped, 0);
-    assert.deepEqual(events.map(({ start, duration, title }) => ({ start, duration, title })), [
-        { start: "2026-07-10T08:00:00.000Z", duration: 90, title: "Été à Paris" },
-        { start: "2026-12-01T07:00:00.000Z", duration: 45, title: "Heure flottante" },
-        { start: "2026-12-24T23:00:00.000Z", duration: 2880, title: "Noël" },
-        { start: "2026-12-01T08:00:00.000Z", duration: 60, title: "Outlook" }
+    assert.deepEqual(events.map(({ start, duration, title, location }) => ({ start, duration, title, location })), [
+        { start: "2026-07-10T08:00:00.000Z", duration: 90, title: "Été à Paris", location: "VG 320" },
+        { start: "2026-12-01T07:00:00.000Z", duration: 45, title: "Heure flottante", location: null },
+        { start: "2026-12-24T23:00:00.000Z", duration: 2880, title: "Noël", location: null },
+        { start: "2026-12-01T08:00:00.000Z", duration: 60, title: "Outlook", location: null }
     ]);
 });
 
@@ -150,7 +156,8 @@ test("parseIcs ignore les VEVENT inutilisables et refuse un fichier qui n'est pa
     assert.equal(skipped, 2);
     // Sans titre ni fin : titre par défaut et durée d'une heure
     assert.deepEqual(events, [{
-        start: "2026-12-01T10:00:00.000Z", duration: 60, title: "Sans titre", description: null, reminderTime: null,
+        start: "2026-12-01T10:00:00.000Z", duration: 60, title: "Sans titre", description: null, location: null,
+        reminderTime: null,
         recurrence: null
     }]);
     assert.equal(parseIcs("bonjour"), null);
@@ -215,7 +222,10 @@ test("un agenda exporté puis réimporté dans un autre agenda garde ses rendez-
     await json(`/calendars/${source.id}/events`, {
         method: "POST",
         cookie: owner.cookie,
-        body: { start: "2026-11-26T09:30:00Z", duration: 90, title: "Réunion", description: "Salle B", reminderTime: 15 }
+        body: {
+            start: "2026-11-26T09:30:00Z", duration: 90, title: "Réunion", description: "Salle B",
+            location: "VG 320", reminderTime: 15
+        }
     });
     await json(`/calendars/${source.id}/events`, {
         method: "POST",
@@ -228,6 +238,7 @@ test("un agenda exporté puis réimporté dans un autre agenda garde ses rendez-
     assert.match(exported.headers.get("content-type"), /^text\/calendar/);
     assert.match(exported.headers.get("content-disposition"), /attachment; filename="Source\.ics"/);
     const text = await exported.text();
+    assert.match(text, /LOCATION:VG 320/);
 
     const first = await importIcs(target.id, text, owner.cookie);
     assert.equal(first.response.status, 200);
@@ -249,11 +260,17 @@ test("un agenda exporté puis réimporté dans un autre agenda garde ses rendez-
 
     const week = await json(`/calendars/${target.id}/week?date=2026-11-26&timeZone=Europe/Paris`, { cookie: owner.cookie });
     assert.deepEqual(
-        week.data.events.map(({ start, duration, title, description, reminderTime }) =>
-            ({ start, duration, title, description, reminderTime })),
+        week.data.events.map(({ start, duration, title, description, location, reminderTime }) =>
+            ({ start, duration, title, description, location, reminderTime })),
         [
-            { start: "2026-11-26T09:30:00.000Z", duration: 90, title: "Réunion", description: "Salle B", reminderTime: 15 },
-            { start: "2026-11-27T14:00:00.000Z", duration: 60, title: "TD", description: null, reminderTime: null }
+            {
+                start: "2026-11-26T09:30:00.000Z", duration: 90, title: "Réunion", description: "Salle B",
+                location: "VG 320", reminderTime: 15
+            },
+            {
+                start: "2026-11-27T14:00:00.000Z", duration: 60, title: "TD", description: null,
+                location: null, reminderTime: null
+            }
         ]
     );
 });
