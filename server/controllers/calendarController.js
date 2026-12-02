@@ -85,7 +85,6 @@ export function createCalendarController(calendarService, userService) {
                 let result = [calendar]
                 if(req.body) {
                     for(let i = 0; i < req.body.extraCalendars.length; i++) {
-                        console.log("c")
                         result.push(calendarService.get(res.locals.user?.id, req.body.extraCalendars[i].calendar_id, {
                             date: req.query.date,
                             timeZone: req.query.timeZone,

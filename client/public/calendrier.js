@@ -1234,6 +1234,7 @@ function addExtraCalendarView(calendar) {
     block.classList.add("extra-calendar-tag")
     
     let button = document.createElement("button")
+    button.classList.add("button")
     button.textContent = "x"
     button.addEventListener("click", () => {
         for(let i = 0; i < extraCalendars.length; i++){
