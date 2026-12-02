@@ -222,10 +222,10 @@ firstCalendarForm.addEventListener("submit", async (event) => {
       throw new Error(data.error || "La création de l’agenda a échoué.");
     }
 
-    await loadCalendars();
+    // Le bouton reste désactivé pendant la redirection pour éviter un double envoi
+    window.location.assign(`/calendarview/${encodeURIComponent(data.id)}`);
   } catch (error) {
     firstCalendarMessage.textContent = error.message || "Le serveur est inaccessible. Réessayez plus tard.";
-  } finally {
     submitButton.disabled = false;
   }
 });
