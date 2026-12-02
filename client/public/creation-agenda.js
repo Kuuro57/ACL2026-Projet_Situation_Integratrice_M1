@@ -32,15 +32,15 @@ form.addEventListener("submit", async (event) => {
 
     if (!response.ok) {
       showMessage(data.error || "La création de l’agenda a échoué.");
+      submitButton.disabled = false;
       return;
     }
 
-    form.reset();
-    showMessage(`Agenda « ${data.name} » créé.`, false);
+    // Le bouton reste désactivé pendant la redirection pour éviter un double envoi
+    window.location.assign(`/calendarview/${encodeURIComponent(data.id)}`);
   } catch (error) {
     console.error(error);
     showMessage("Le serveur est inaccessible. Réessayez plus tard.");
-  } finally {
     submitButton.disabled = false;
   }
 });
