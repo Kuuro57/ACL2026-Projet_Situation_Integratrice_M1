@@ -25,10 +25,10 @@ Le backend suit la chaîne `Controller → Service → Repository → DAO → SQ
 
 ```sh
 npm install
-cp .env.example .env
-# Définir un SECRET aléatoire dans .env avant de démarrer.
 npm start
 ```
+
+Au premier lancement, `npm start` crée `.env` avec un `SECRET` aléatoire (clé de signature des JWT) s'il n'existe pas, s'il est vide ou s'il vaut encore la valeur de `.env.example`. Le secret est ensuite réutilisé à chaque démarrage. Un `SECRET` déjà défini, dans `.env` ou dans l'environnement, n'est jamais modifié.
 
 ### Routes utilisateur
 
