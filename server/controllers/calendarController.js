@@ -77,22 +77,13 @@ export function createCalendarController(calendarService, userService) {
          */
         get(req, res) {
             try {
-                const calendar = calendarService.get(res.locals.user?.id, req.params.calendarId, {
+                // ?extra=2,5 : agendas affichés en même temps (vue multi-agenda)
+                const calendar = calendarService.getWithExtras(res.locals.user?.id, req.params.calendarId, {
                     date: req.query.date,
                     timeZone: req.query.timeZone,
                     period: req.params.period
-                });
-                let result = [calendar]
-                if(req.body) {
-                    for(let i = 0; i < req.body.extraCalendars.length; i++) {
-                        result.push(calendarService.get(res.locals.user?.id, req.body.extraCalendars[i].calendar_id, {
-                            date: req.query.date,
-                            timeZone: req.query.timeZone,
-                            period: req.params.period
-                        }))
-                    }
-                }
-                return res.status(200).json(result);
+                }, req.query.extra);
+                return res.status(200).json(calendar);
             } catch (error) {
                 return respondToError(error, res, "Erreur lors de la récupération du calendrier.");
             }
@@ -203,14 +194,6 @@ export function createCalendarController(calendarService, userService) {
                 return res.status(204).end();
             } catch (error) {
                 return respondToError(error, res, "Erreur lors du retrait du membre.");
-            }
-        },
-
-        getEveryAccessibleCalendar(req, res) {
-            try {
-                return res.status(200).json(calendarService.getEveryAccessibleCalendar(res.locals.user?.id));
-            } catch (error) {
-                return respondToError(error, res, "Erreur lors de la récupération des membres.");
             }
         }
     };

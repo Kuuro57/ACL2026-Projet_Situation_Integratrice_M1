@@ -57,6 +57,7 @@ Ces routes utilisent aussi le cookie `accessToken`.
 
 - `date` : un jour compris dans la période voulue, au format `AAAA-MM-JJ` (aujourd'hui par défaut) ;
 - `timeZone` : le fuseau IANA dans lequel la période est découpée, par exemple `America/New_York` (`Europe/Paris` par défaut). Côté navigateur, il s'obtient avec `Intl.DateTimeFormat().resolvedOptions().timeZone`.
+- `extra` (vue multi-agenda) : identifiants d'autres agendas à afficher en même temps, séparés par des virgules (10 au maximum), par exemple `extra=2,5`. La réponse contient alors `extra: [{ calendar, events }]`, avec le droit de l'utilisateur sur chacun. Un agenda inaccessible (non membre, supprimé) est ignoré sans erreur. Chaque rendez-vous garde son `calendarId` : c'est dans cet agenda qu'il se modifie.
 
 Les bornes sont calculées à l'heure locale du fuseau, avec Luxon qui gère les changements d'heure :
 

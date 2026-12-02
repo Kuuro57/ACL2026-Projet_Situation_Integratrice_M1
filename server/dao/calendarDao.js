@@ -261,12 +261,4 @@ export class CalendarDAO {
             ORDER BY event_id, occurrence_start
         `).all(JSON.stringify(eventIds));
     }
-
-    getEveryAccessibleCalendar(userId) {
-        return this.database.prepare(
-            `SELECT calendar_id, Calendar.name FROM CalendarUser 
-                JOIN Calendar ON Calendar.id = CalendarUser.calendar_id 
-                WHERE user_id = ?`
-        ).all(userId);
-    }
 }

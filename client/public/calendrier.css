@@ -749,25 +749,47 @@ textarea {
   background: #e0e0e0;
 }
 
+/* Agendas affichés en plus : une étiquette par agenda, avec sa couleur à gauche */
 #extra-calendars {
-  display: inline-flex;
-  width: 40%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 .extra-calendar-tag {
-  background-color:#cccccc;
-  border-radius: 10px;
-  padding-left: 10px;
-  padding-top : 3px;
-  padding-bottom: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 10px;
+  background: #eeeeee;
+  border-left: 4px solid var(--accent);
+  border-radius: 4px;
+  font-size: 0.9rem;
 }
 
-.extra-calendar-tag .button {
-  padding : 0px;
-  width:20px;
-  border : 0px;
-  background-color: rgba(0, 0, 0, 0);
-  color: black;
+.extra-calendar-name {
+  overflow: hidden;
+  max-width: 160px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.extra-calendar-tag .extra-calendar-remove {
+  min-width: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: #444444;
+  background: transparent;
+  border: 0;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.extra-calendar-tag .extra-calendar-remove:hover {
+  color: #ffffff;
+  background: #a12626;
 }
 
 @media (max-width: 480px) {
