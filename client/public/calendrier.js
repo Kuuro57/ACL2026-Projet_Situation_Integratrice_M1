@@ -160,6 +160,26 @@ function displayTitle(event) {
     return event.recurrence ? `↻ ${event.title}` : event.title;
 }
 
+function appendLocation(element, location) {
+    if (!location) return;
+
+    const label = createElement("span", "event-location");
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.classList.add("event-location-icon");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    const pin = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    pin.setAttribute("d", "M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z");
+    const center = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    center.setAttribute("cx", "12");
+    center.setAttribute("cy", "10");
+    center.setAttribute("r", "2.5");
+    icon.append(pin, center);
+
+    label.append(icon, document.createTextNode(location));
+    element.append(label);
+}
+
 function describeRecurrence({ frequency, interval, until }) {
     const plural = recurrenceUnits[frequency][1];
     const every = frequency === "semaine" ? "Toutes les" : "Tous les";
@@ -174,6 +194,7 @@ function eventTooltip(event) {
     const lines = [event.title];
     if (event.recurrence) lines.push(describeRecurrence(event.recurrence));
     if (event.description) lines.push(event.description);
+    if (event.location) lines.push(`Lieu : ${event.location}`);
     return lines.join("\n");
 }
 
@@ -288,6 +309,7 @@ function renderEvent({ event, from, to, lane, lanes }, dayStart, dayEnd) {
         createElement("strong", "event-title", displayTitle(event)),
         createElement("span", "event-time", `${timeFormat.format(start)} – ${timeFormat.format(end)}`)
     );
+    appendLocation(block, event.location);
 
     if (canEdit(event)) {
         block.tabIndex = 0;
@@ -402,7 +424,12 @@ function renderTimeGrid(days, events) {
 function renderMonthEvent(event, day) {
     const start = new Date(event.start);
     const item = createElement("span", "month-event");
-    item.textContent = `${start < day ? "(suite)" : timeFormat.format(start)} ${displayTitle(event)}`;
+    item.append(createElement(
+        "span",
+        "month-event-title",
+        `${start < day ? "(suite)" : timeFormat.format(start)} ${displayTitle(event)}`
+    ));
+    appendLocation(item, event.location);
     item.title = eventTooltip(event);
     applyCalendarColor(item, event);
 
@@ -792,6 +819,7 @@ function openEventDialog(event = null, start = null) {
         fields.start.value = toInputValue(new Date(event.start));
         fields.end.value = toInputValue(eventEnd(event));
         fields.description.value = event.description ?? "";
+        fields.location.value = event.location ?? "";
         // Un rappel absent de la liste serait effacé en enregistrant
         if (event.reminderTime !== null && !fields.reminderTime.querySelector(`option[value="${event.reminderTime}"]`)) {
             fields.reminderTime.add(new Option(`${event.reminderTime} minutes avant`, event.reminderTime));
@@ -880,6 +908,7 @@ async function submitEvent(submit) {
         duration: (end - start) / 60000,
         title,
         description: form.get("description").trim() || null,
+        location: form.get("location").trim() || null,
         reminderTime: form.get("reminderTime") ? Number(form.get("reminderTime")) : null
     };
     // Un rdv modifié l'est dans son propre agenda (il peut venir d'un agenda affiché en plus)

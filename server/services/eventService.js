@@ -6,7 +6,7 @@ import {
     localDate, minimumGapMinutes, remapExceptions, shiftSeriesStart, nextOccurrence
 } from "../recurrence/recurrence.js";
 
-const editableFields = new Set(["start", "duration", "title", "description", "reminderTime", "recurrence"]);
+const editableFields = new Set(["start", "duration", "title", "description", "location", "reminderTime", "recurrence"]);
 const recurrenceFields = new Set(["frequency", "interval", "until", "timeZone"]);
 const writePermissions = new Set(["proprietaire", "editeur"]);
 const readPermissions = new Set(["proprietaire", "editeur", "visiteur"]);
@@ -201,6 +201,14 @@ function validateData(data, partial = false) {
         event.description = data.description;
     } else if (!partial) {
         event.description = null;
+    }
+    if (Object.hasOwn(data, "location")) {
+        if (data.location !== null && typeof data.location !== "string") {
+            throw invalidInput("Le lieu doit être un texte ou null.");
+        }
+        event.location = data.location;
+    } else if (!partial) {
+        event.location = null;
     }
     if (Object.hasOwn(data, "reminderTime")) {
         if (data.reminderTime !== null
@@ -473,7 +481,7 @@ export class EventService {
      * Modifie une seule occurrence d'un RDV répété : elle est retirée de la série et remplacée par un
      * RDV séparé, rattaché aux mêmes calendriers. Les champs absents reprennent ceux de la série.
      * @param {string} occurrenceStart Début de l'occurrence modifiée (ISO avec fuseau)
-     * @param {Object} data Champs à changer (start, duration, title, description, reminderTime)
+     * @param {Object} data Champs à changer (start, duration, title, description, location, reminderTime)
      * @returns {Object} Le nouveau RDV
      */
     updateOccurrence(userId, calendarId, eventId, occurrenceStart, data) {
@@ -488,12 +496,12 @@ export class EventService {
 
         return this.eventRepository.transaction(() => {
             const { series, exceptions, linkedCalendars } = this.requireOccurrence(userId, calendar, id, occurrence);
-            const { start, duration, title, description, reminderTime } = series;
-            const detached = { start, duration, title, description, reminderTime, ...changes, recurrence: null };
+            const { start, duration, title, description, location, reminderTime } = series;
+            const detached = { start, duration, title, description, location, reminderTime, ...changes, recurrence: null };
             if (!Object.hasOwn(changes, "start")) detached.start = occurrence;
 
             // Rien n'a changé : l'occurrence reste dans sa série (elle suivra ses prochaines modifications)
-            const unchanged = ["duration", "title", "description", "reminderTime"]
+            const unchanged = ["duration", "title", "description", "location", "reminderTime"]
                 .every(field => detached[field] === series[field]) && detached.start === occurrence;
             if (unchanged) {
                 return { ...series, start: occurrence, seriesStart: series.start };

@@ -17,9 +17,9 @@ function toCalendar(row) {
 /**
  * Convertit une ligne du DAO en rendez-vous, avec les mêmes champs que dans eventRepository
  * @param {{ id: number, start: string, duration: number, title: string, description: ?string,
- * reminderTime: ?number, calendar_id: number }} row Ligne renvoyée par le DAO
+ * location: ?string, reminderTime: ?number, calendar_id: number }} row Ligne renvoyée par le DAO
  * @returns {{ id: number, calendarId: number, start: string, duration: number, title: string,
- * description: ?string, reminderTime: ?number }} Rendez-vous
+ * description: ?string, location: ?string, reminderTime: ?number }} Rendez-vous
  */
 function toEvent(row) {
     return {
@@ -29,6 +29,7 @@ function toEvent(row) {
         duration: row.duration,
         title: row.title,
         description: row.description,
+        location: row.location,
         reminderTime: row.reminderTime,
         recurrence: recurrenceFromRow(row)
     };
@@ -94,7 +95,7 @@ export class CalendarRepository {
      * @param {string} start Début de la période (inclus), en ISO UTC
      * @param {string} end Fin de la période (exclue), en ISO UTC
      * @returns {{ id: number, calendarId: number, start: string, duration: number, title: string,
-     * description: ?string, reminderTime: ?number }[]} Rendez-vous triés par date de début
+     * description: ?string, location: ?string, reminderTime: ?number }[]} Rendez-vous triés par date de début
      */
     findEvents(calendarId, start, end) {
         return withExceptions(

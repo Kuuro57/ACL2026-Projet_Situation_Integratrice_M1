@@ -72,14 +72,14 @@ export class CalendarDAO {
      * @param {string} start Début de la période (inclus), en ISO UTC
      * @param {string} end Fin de la période (exclue), en ISO UTC
      * @returns {{ id: number, start: string, duration: number, title: string, description: ?string,
-     * reminderTime: ?number, calendar_id: number }[]} Les lignes trouvées, triées par date de début
+     * location: ?string, reminderTime: ?number, calendar_id: number }[]} Les lignes trouvées, triées par date de début
      */
     findEvents(calendarId, start, end) {
         // Un RDV répété est gardé s'il a commencé avant la fin de la période et que sa répétition
         // n'est pas terminée avant son début : le service calcule ensuite ses occurrences
         return this.database.prepare(`
             SELECT event.id, event.start, event.duration, event.title,
-                event.description, event.reminderTime, calendar2Event.calendar_id,
+                event.description, event.location, event.reminderTime, calendar2Event.calendar_id,
                 frequency.label AS frequency, frequency2Event.repeat_interval,
                 frequency2Event.repeat_until, frequency2Event.time_zone
             FROM event

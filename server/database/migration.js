@@ -18,6 +18,13 @@ export function migrateDatabase(database) {
             database.exec("ALTER TABLE logs ADD COLUMN details TEXT NOT NULL DEFAULT '{}'");
         }
 
+        const eventColumns = new Set(
+            database.prepare("PRAGMA table_info(event)").all().map(column => column.name)
+        );
+        if (eventColumns.size > 0 && !eventColumns.has("location")) {
+            database.exec("ALTER TABLE event ADD COLUMN location TEXT");
+        }
+
     })();
 
     const columns = new Set(
