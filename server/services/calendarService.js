@@ -486,4 +486,43 @@ export class CalendarService {
             );
         }, true);
     }
+
+    /**
+     * Comme get, avec en plus les rendez-vous d'autres agendas affichés en même temps.
+     * Un agenda en plus devenu inaccessible (partage retiré, agenda supprimé) est ignoré : il ne doit pas
+     * empêcher d'afficher l'agenda principal. Le client retire de sa liste ceux qui ne reviennent pas.
+     * @param {string} userId Identifiant de l'utilisateur connecté
+     * @param {string|number} calendarId Agenda principal
+     * @param {Object} query Période demandée (voir get)
+     * @param {string} [extra] Identifiants des agendas en plus, séparés par des virgules (10 au maximum)
+     * @returns {Object} Le résultat de get, plus extra: [{ calendar, events }] si extra est fourni
+     * @throws {ApplicationError} Les erreurs de get pour l'agenda principal, INVALID_CALENDAR_INPUT si extra est invalide
+     */
+    getWithExtras(userId, calendarId, query, extra) {
+        const main = this.get(userId, calendarId, query);
+        if (extra === undefined) return main;
+
+        if (typeof extra !== "string") {
+            throw invalidInput("Le paramètre extra doit être une liste d'identifiants séparés par des virgules.");
+        }
+        const extraIds = [...new Set(extra.split(",").filter(Boolean).map(parseCalendarId))]
+            .filter(id => id !== main.calendar.id);
+        if (extraIds.length > 10) {
+            throw invalidInput("On peut afficher au plus 10 agendas en plus.");
+        }
+
+        const extraCalendars = [];
+        for (const extraId of extraIds) {
+            try {
+                const { calendar, events } = this.get(userId, extraId, query);
+                extraCalendars.push({ calendar, events });
+            } catch (error) {
+                if (!(error instanceof ApplicationError)
+                    || !["CALENDAR_NOT_FOUND", "CALENDAR_ACCESS_DENIED"].includes(error.code)) {
+                    throw error;
+                }
+            }
+        }
+        return { ...main, extra: extraCalendars };
+    }
 }

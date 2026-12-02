@@ -13,11 +13,13 @@
 
       <div class="calendar-heading">
         <h1 id="calendar-name"></h1>
+        <div id="extra-calendars"></div>
         <!-- Les actions sur l'agenda : chaque élément est masqué si l'utilisateur n'a pas le droit -->
         <div class="dropdown calendar-actions">
           <button type="button" id="calendar-actions" class="button-secondary dropdown-toggle"
             aria-haspopup="menu" aria-expanded="false" aria-controls="calendar-actions-menu" hidden>Actions</button>
           <div id="calendar-actions-menu" class="dropdown-menu dropdown-menu-end" role="menu" aria-labelledby="calendar-actions" hidden>
+            <button type="button" id="add-extra-calendar-button" class="dropdown-item" role="menuitem">Afficher un autre agenda</button>
             <button type="button" id="rename-calendar" class="dropdown-item" role="menuitem" hidden>Renommer</button>
             <button type="button" id="manage-sharing" class="dropdown-item" role="menuitem" hidden>Gérer le partage</button>
             <a id="calendar-history" class="dropdown-item" role="menuitem" href="/calendarview/<%= calendarId %>/history" hidden>Voir l'historique</a>
@@ -230,6 +232,24 @@
           <button type="button" id="share-close" class="button-secondary">Fermer</button>
         </div>
       </div>
+    </dialog>
+
+    <dialog id="add-extra-calendar-dialog" aria-labelledby="add-extra-calendar-dialog-title">
+      <form id="add-extra-calendar-form" novalidate>
+        <h2 id="add-extra-calendar-dialog-title">Afficher un autre agenda</h2>
+
+        <div class="form-field">
+          <label for="add-extra-calendar-list">Agenda</label>
+          <select id="add-extra-calendar-list" name="calendar" required></select>
+        </div>
+
+        <p id="add-extra-calendar-form-message" role="alert" aria-live="polite"></p>
+
+        <div class="dialog-actions">
+          <button type="button" id="add-extra-calendar-cancel" class="button-secondary">Annuler</button>
+          <button type="submit" id="add-extra-calendar-submit">Ajouter</button>
+        </div>
+      </form>
     </dialog>
 
     <script src="/assets/dropdown.js" defer></script>

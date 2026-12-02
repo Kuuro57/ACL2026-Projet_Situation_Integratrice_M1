@@ -55,6 +55,13 @@ const clearEventSearchButton = document.querySelector("#clear-event-search");
 const toggleEventSearchButton = document.querySelector("#toggle-event-search");
 const eventSearchPanel = document.querySelector("#event-search-panel");
 const eventSearchToggleLabel = document.querySelector("#event-search-toggle-label");
+const addExtraCalendarDialog = document.querySelector("#add-extra-calendar-dialog");
+const addExtraCalendarForm = document.querySelector("#add-extra-calendar-form");
+const addExtraCalendarSubmitButton = document.querySelector("#add-extra-calendar-submit");
+const addExtraCalendarList = document.querySelector("#add-extra-calendar-list");
+const addExtraCalendarMessage = document.querySelector("#add-extra-calendar-form-message");
+const addExtraCalendarButton = document.querySelector("#add-extra-calendar-button");
+const extraCalendarView = document.querySelector("#extra-calendars");
 
 const weekdayFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
 const rangeFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
@@ -91,6 +98,13 @@ let searchRequest = 0;
 let searchResults = [];
 let activeSuggestion = -1;
 let highlightedEventId = null;
+
+// Agendas affichés en plus de l'agenda principal : { id, name, permission, color }
+let extraCalendars = [];
+// Droit de l'utilisateur sur chaque agenda affiché, pour savoir quels rdv il peut modifier
+const calendarPermissions = new Map();
+// Couleurs des agendas en plus, toujours dans le même ordre (l'agenda principal garde la couleur par défaut)
+const EXTRA_COLORS = ["#2f6fdf", "#d9822b", "#2e9e6a", "#b4489c", "#c43c3c", "#6b5bd6", "#1c9aa6", "#8a6d3b"];
 
 function mondayOf(date) {
     const result = new Date(date);
@@ -264,6 +278,7 @@ function renderEvent({ event, from, to, lane, lanes }, dayStart, dayEnd) {
     const block = createElement("article", "event");
     // Les occurrences d'une série partagent leur id : on surligne seulement celle choisie
     block.classList.toggle("search-highlight", `${event.id}@${event.start}` === highlightedEventId);
+    applyCalendarColor(block, event);
     block.style.top = `${top / (24 * 60) * 100}%`;
     block.style.height = `${(bottom - top) / (24 * 60) * 100}%`;
     block.style.setProperty("--lane", lane);
@@ -274,7 +289,7 @@ function renderEvent({ event, from, to, lane, lanes }, dayStart, dayEnd) {
         createElement("span", "event-time", `${timeFormat.format(start)} – ${timeFormat.format(end)}`)
     );
 
-    if (canWrite) {
+    if (canEdit(event)) {
         block.tabIndex = 0;
         block.classList.add("editable");
         block.addEventListener("click", () => openEventDialog(event));
@@ -389,8 +404,9 @@ function renderMonthEvent(event, day) {
     const item = createElement("span", "month-event");
     item.textContent = `${start < day ? "(suite)" : timeFormat.format(start)} ${displayTitle(event)}`;
     item.title = eventTooltip(event);
+    applyCalendarColor(item, event);
 
-    if (canWrite) {
+    if (canEdit(event)) {
         item.classList.add("editable");
         item.addEventListener("click", (clickEvent) => {
             // Sinon le clic ouvre aussi la vue jour de la case
@@ -456,6 +472,7 @@ function render(start, events) {
 
 async function fetchPeriod(period, date) {
     const params = new URLSearchParams({ date: toDateParam(date), timeZone });
+    if (extraCalendars.length > 0) params.set("extra", extraCalendars.map(calendar => calendar.id).join(","));
     const response = await fetch(`/calendars/${encodeURIComponent(calendarId)}/${period}?${params}`, {
         headers: { "Accept": "application/json" }
     });
@@ -620,9 +637,13 @@ function monthRequests(firstDay) {
 function mergeEvents(results) {
     const events = new Map();
     for (const { data } of results) {
+        // Les rdv de l'agenda principal, puis ceux des agendas affichés en plus.
         // Les occurrences d'un rdv répété partagent son id : on les distingue par leur début
-        for (const event of data.events) events.set(`${event.id}@${event.start}`, event);
+        for (const event of [data.events, ...(data.extra ?? []).map(calendar => calendar.events)].flat()) {
+            events.set(`${event.id}@${event.start}`, event);
+        }
     }
+
     return [...events.values()].sort((a, b) => new Date(a.start) - new Date(b.start));
 }
 
@@ -677,7 +698,6 @@ async function loadPeriod() {
 
     try {
         const results = await Promise.all(view === "month" ? monthRequests(start) : [fetchPeriod(view, start)]);
-
         // Réponse d'une période qu'on a déjà quittée
         if (request !== lastRequest) return;
 
@@ -693,9 +713,19 @@ async function loadPeriod() {
             showMessage(errorMessages[failed.response.status] || failed.data.error || "Impossible de charger le calendrier");
             return;
         }
-
-        showCalendar(results[0].data.calendar);
-        setCanWrite(writePermissions.has(results[0].data.calendar.permission));
+        const { calendar, extra = [] } = results[0].data;
+        showCalendar(calendar);
+        setCanWrite(writePermissions.has(calendar.permission));
+        calendarPermissions.clear();
+        calendarPermissions.set(calendar.id, calendar.permission);
+        for (const { calendar: other } of extra) calendarPermissions.set(other.id, other.permission);
+        // Un agenda en plus qui n'est pas revenu n'est plus accessible (partage retiré, supprimé)
+        const kept = extraCalendars.filter(other => calendarPermissions.has(other.id));
+        if (kept.length !== extraCalendars.length) {
+            extraCalendars = kept;
+            renderExtraCalendars();
+            showMessage("Un agenda affiché en plus n'est plus accessible : il a été retiré de la vue.");
+        }
         setCanExport(true);
         render(start, mergeEvents(results));
     } catch (error) {
@@ -847,7 +877,8 @@ async function submitEvent(submit) {
         description: form.get("description").trim() || null,
         reminderTime: form.get("reminderTime") ? Number(form.get("reminderTime")) : null
     };
-    const eventsUrl = `/calendars/${encodeURIComponent(calendarId)}/events`;
+    // Un rdv modifié l'est dans son propre agenda (il peut venir d'un agenda affiché en plus)
+    const eventsUrl = `/calendars/${encodeURIComponent(editedEvent?.calendarId ?? calendarId)}/events`;
     let url = eventsUrl;
     let body = fields;
 
@@ -908,7 +939,7 @@ async function deleteEvent() {
 
     deleteButton.disabled = true;
     try {
-        const response = await fetch(`/calendars/${encodeURIComponent(calendarId)}/events/${editedEvent.id}`, {
+        const response = await fetch(`/calendars/${encodeURIComponent(editedEvent.calendarId)}/events/${editedEvent.id}`, {
             method: "DELETE",
             headers: { "Accept": "application/json" }
         });
@@ -953,7 +984,7 @@ async function deleteRecurring(scope) {
     for (const button of buttons) button.disabled = true;
     deleteRecurringMessage.textContent = "";
 
-    const url = `/calendars/${encodeURIComponent(calendarId)}/events/${editedEvent.id}`;
+    const url = `/calendars/${encodeURIComponent(editedEvent.calendarId)}/events/${editedEvent.id}`;
     const requests = {
         occurrence: () => [
             `${url}/occurrences/${encodeURIComponent(editedEvent.start)}`,
@@ -1146,6 +1177,99 @@ async function submitShare(submit) {
     } finally {
         shareSubmitButton.disabled = false;
     }
+}
+
+// Un rdv est modifiable si l'utilisateur peut écrire dans l'agenda d'où il vient
+function canEdit(event) {
+    return writePermissions.has(calendarPermissions.get(event.calendarId));
+}
+
+// La couleur est choisie à l'ajout et reste la même tant que l'agenda est affiché
+function extraColor(id) {
+    return extraCalendars.find(calendar => calendar.id === id)?.color ?? null;
+}
+
+function nextExtraColor() {
+    const used = new Set(extraCalendars.map(calendar => calendar.color));
+    return EXTRA_COLORS.find(color => !used.has(color)) ?? EXTRA_COLORS[extraCalendars.length % EXTRA_COLORS.length];
+}
+
+// Les rdv d'un agenda en plus prennent sa couleur ; ceux de l'agenda principal gardent le style par défaut
+function applyCalendarColor(element, event) {
+    const color = extraColor(event.calendarId);
+    if (color) element.style.borderLeftColor = color;
+}
+
+function renderExtraCalendars() {
+    extraCalendarView.replaceChildren(...extraCalendars.map(calendar => {
+        const tag = createElement("span", "extra-calendar-tag");
+        tag.style.borderLeftColor = extraColor(calendar.id);
+        tag.append(createElement("span", "extra-calendar-name", calendar.name));
+
+        const remove = createElement("button", "extra-calendar-remove", "×");
+        remove.type = "button";
+        remove.setAttribute("aria-label", `Ne plus afficher l'agenda ${calendar.name}`);
+        remove.addEventListener("click", () => {
+            extraCalendars = extraCalendars.filter(other => other.id !== calendar.id);
+            renderExtraCalendars();
+            loadPeriod();
+        });
+        tag.append(remove);
+        return tag;
+    }));
+}
+
+// Propose les agendas accessibles qui ne sont pas déjà affichés (GET /calendars)
+async function openAddCalendarDialog() {
+    addExtraCalendarForm.reset();
+    addExtraCalendarMessage.textContent = "";
+    addExtraCalendarList.replaceChildren();
+    addExtraCalendarSubmitButton.disabled = true;
+    addExtraCalendarDialog.showModal();
+
+    try {
+        const response = await fetch("/calendars", { headers: { "Accept": "application/json" } });
+        const data = await response.json();
+        if (!response.ok) {
+            addExtraCalendarMessage.textContent = data.error || "Impossible de charger vos agendas";
+            return;
+        }
+
+        const shown = new Set([Number(calendarId), ...extraCalendars.map(calendar => calendar.id)]);
+        const available = data.filter(calendar => !shown.has(calendar.id));
+        if (available.length === 0) {
+            addExtraCalendarMessage.textContent = "Tous vos agendas sont déjà affichés.";
+            return;
+        }
+        for (const calendar of available) {
+            const option = new Option(calendar.name, calendar.id);
+            option.dataset.permission = calendar.permission;
+            addExtraCalendarList.add(option);
+        }
+        addExtraCalendarSubmitButton.disabled = false;
+    } catch (error) {
+        console.error(error);
+        addExtraCalendarMessage.textContent = "Le serveur est inaccessible, réessayez plus tard";
+    }
+}
+
+function submitAddCalendar(submit) {
+    submit.preventDefault();
+    const option = addExtraCalendarList.selectedOptions[0];
+    if (!option) {
+        addExtraCalendarMessage.textContent = "Choisissez un agenda";
+        return;
+    }
+
+    extraCalendars.push({
+        id: Number(option.value),
+        name: option.textContent,
+        permission: option.dataset.permission,
+        color: nextExtraColor()
+    });
+    renderExtraCalendars();
+    addExtraCalendarDialog.close();
+    loadPeriod();
 }
 
 async function updateMember(member, select) {
@@ -1366,6 +1490,9 @@ document.querySelector("#rename-cancel").addEventListener("click", () => renameD
 
 exportButton.addEventListener("click", exportIcs);
 importButton.addEventListener("click", () => importFileInput.click());
+addExtraCalendarButton.addEventListener("click", () => openAddCalendarDialog())
+document.querySelector("#add-extra-calendar-cancel").addEventListener("click", () => addExtraCalendarDialog.close());
+addExtraCalendarForm.addEventListener("submit", submitAddCalendar)
 importFileInput.addEventListener("change", importIcs);
 
 deleteCalendarButton.addEventListener("click", deleteCalendar);

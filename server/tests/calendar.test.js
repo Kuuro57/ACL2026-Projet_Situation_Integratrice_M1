@@ -633,3 +633,39 @@ test("calendar search uses the latest creator when SQLite reuses an event id", a
     assert.equal(search.data.events[0].creatorUsername, "editor");
 });
 
+
+// Vue multi-agenda : ?extra=… ajoute les rdv d'autres agendas accessibles
+test("the period view can include other accessible calendars with ?extra", async t => {
+    const { request, signUp, createCalendar, addMember } = await fixture(t);
+    const owner = await signUp("owner");
+    const friend = await signUp("friend");
+    const main = await createCalendar(owner, "Principal");
+    const second = await createCalendar(owner, "Second");
+    const shared = await createCalendar(friend, "Partagé");
+    const hidden = await createCalendar(friend, "Privé");
+    addMember(shared.id, owner.id, "visiteur");
+    for (const [calendar, user, title] of [[second, owner, "RDV second"], [shared, friend, "RDV partagé"], [hidden, friend, "Secret"]]) {
+        await request(`/calendars/${calendar.id}/events`, {
+            method: "POST", cookie: user.cookie, body: { start: "2026-12-02T09:00:00Z", duration: 60, title }
+        });
+    }
+    const week = extra => request(`/calendars/${main.id}/week?date=2026-12-02&timeZone=Europe/Paris&extra=${extra}`, {
+        cookie: owner.cookie
+    });
+
+    // Sans extra, la réponse ne change pas de forme
+    const plain = await request(`/calendars/${main.id}/week?date=2026-12-02`, { cookie: owner.cookie });
+    assert.equal(plain.data.extra, undefined);
+
+    // L'agenda privé d'un autre utilisateur et l'agenda principal lui-même sont ignorés, sans erreur
+    const { response, data } = await week(`${second.id},${shared.id},${hidden.id},${main.id},${second.id}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(data.extra.map(item => [item.calendar.name, item.calendar.permission, item.events.map(e => e.title)]), [
+        ["Second", "proprietaire", ["RDV second"]],
+        ["Partagé", "visiteur", ["RDV partagé"]]
+    ]);
+    assert.ok(data.extra.flatMap(item => item.events).every(event => event.calendarId !== main.id));
+
+    assert.equal((await week("abc")).response.status, 400);
+    assert.equal((await week(Array.from({ length: 11 }, (_, index) => index + 100).join(","))).response.status, 400);
+});
