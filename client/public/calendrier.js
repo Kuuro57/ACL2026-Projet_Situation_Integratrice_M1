@@ -16,6 +16,17 @@ const eventFormMessage = document.querySelector("#event-form-message");
 const eventDialogTitle = document.querySelector("#event-dialog-title");
 const submitButton = document.querySelector("#event-submit");
 const deleteButton = document.querySelector("#event-delete");
+const recurrenceOptions = document.querySelector("#recurrence-options");
+const editScope = document.querySelector("#edit-scope");
+const frequencyField = document.querySelector("#frequency-field");
+const intervalPrefix = document.querySelector("#event-interval-prefix");
+const intervalUnit = document.querySelector("#event-interval-unit");
+const deleteRecurringDialog = document.querySelector("#delete-recurring-dialog");
+const deleteRecurringText = document.querySelector("#delete-recurring-text");
+const deleteRecurringMessage = document.querySelector("#delete-recurring-message");
+const deleteOccurrenceButton = document.querySelector("#delete-occurrence");
+const deleteFollowingButton = document.querySelector("#delete-following");
+const deleteSeriesButton = document.querySelector("#delete-series");
 const calendarNameLabel = document.querySelector("#calendar-name");
 const renameButton = document.querySelector("#rename-calendar");
 const renameDialog = document.querySelector("#rename-dialog");
@@ -23,6 +34,7 @@ const renameForm = document.querySelector("#rename-form");
 const renameFormMessage = document.querySelector("#rename-form-message");
 const renameSubmitButton = document.querySelector("#rename-submit");
 const manageSharingButton = document.querySelector("#manage-sharing");
+const historyLink = document.querySelector("#calendar-history");
 const shareDialog = document.querySelector("#share-dialog");
 const shareForm = document.querySelector("#share-form");
 const shareMessage = document.querySelector("#share-message");
@@ -34,6 +46,15 @@ const importFileInput = document.querySelector("#import-ics-file");
 const actionsToggle = document.querySelector("#calendar-actions");
 const deleteCalendarButton = document.querySelector("#delete-calendar");
 const deleteCalendarSeparator = document.querySelector("#delete-calendar-separator");
+const eventSearchInput = document.querySelector("#event-search");
+const eventSearchFrom = document.querySelector("#event-search-from");
+const eventSearchTo = document.querySelector("#event-search-to");
+const eventSearchSuggestions = document.querySelector("#event-search-suggestions");
+const eventSearchStatus = document.querySelector("#event-search-status");
+const clearEventSearchButton = document.querySelector("#clear-event-search");
+const toggleEventSearchButton = document.querySelector("#toggle-event-search");
+const eventSearchPanel = document.querySelector("#event-search-panel");
+const eventSearchToggleLabel = document.querySelector("#event-search-toggle-label");
 const addExtraCalendarDialog = document.querySelector("#add-extra-calendar-dialog");
 const addExtraCalendarForm = document.querySelector("#add-extra-calendar-form");
 const addExtraCalendarSubmitButton = document.querySelector("#add-extra-calendar-submit");
@@ -53,6 +74,13 @@ const errorMessages = {
     403: "Vous n'avez pas accès à ce calendrier",
     404: "Ce calendrier n'existe pas"
 };
+// Unité affichée après l'intervalle : [singulier, pluriel]
+const recurrenceUnits = {
+    jour: ["jour", "jours"],
+    semaine: ["semaine", "semaines"],
+    mois: ["mois", "mois"],
+    annee: ["an", "ans"]
+};
 const ownerPermission = "proprietaire";
 const writePermissions = new Set([ownerPermission, "editeur"]);
 
@@ -65,6 +93,11 @@ let editedEvent = null;
 let calendarName = "";
 let nowLine = null;
 let nowLineDay = null;
+let searchTimer = null;
+let searchRequest = 0;
+let searchResults = [];
+let activeSuggestion = -1;
+let highlightedEventId = null;
 
 let extraCalendars = []
 let availableCalendars = []
@@ -117,6 +150,28 @@ function showMessage(text, isError = true) {
     message.textContent = text;
     message.dataset.type = isError ? "error" : "success";
     message.hidden = !text;
+}
+
+// Les occurrences d'un rdv répété sont marquées d'un ↻
+function displayTitle(event) {
+    return event.recurrence ? `↻ ${event.title}` : event.title;
+}
+
+function describeRecurrence({ frequency, interval, until }) {
+    const plural = recurrenceUnits[frequency][1];
+    const every = frequency === "semaine" ? "Toutes les" : "Tous les";
+    // « Tous les jours », « Toutes les 2 semaines »
+    const period = interval > 1 ? `${every} ${interval} ${plural}` : `${every} ${plural}`;
+    if (!until) return period;
+    const [year, month, day] = until.split("-").map(Number);
+    return `${period} jusqu'au ${new Date(year, month - 1, day).toLocaleDateString("fr-FR")}`;
+}
+
+function eventTooltip(event) {
+    const lines = [event.title];
+    if (event.recurrence) lines.push(describeRecurrence(event.recurrence));
+    if (event.description) lines.push(event.description);
+    return lines.join("\n");
 }
 
 function createElement(tag, className, text) {
@@ -201,23 +256,36 @@ function layoutDay(events, dayStart, dayEnd) {
     return items;
 }
 
+// Position dans la colonne en heure murale (0 à 1440 minutes), comme les graduations.
+// Un jour de changement d'heure dure 23 h ou 25 h : un calcul en millisecondes décalerait les rdv.
+function minuteOfDay(time, dayEnd) {
+    if (time >= dayEnd.getTime()) return 24 * 60;
+    const date = new Date(time);
+    return date.getHours() * 60 + date.getMinutes();
+}
+
 // Bloc d'un rdv placé par layoutDay, l'heure affichée reste celle du rdv entier
 function renderEvent({ event, from, to, lane, lanes }, dayStart, dayEnd) {
     const start = new Date(event.start);
     const end = eventEnd(event);
+    const top = minuteOfDay(from, dayEnd);
+    // Au passage à l'heure d'été, un rdv de 1h30 à 3h30 « saute » l'heure manquante : on garde au moins 1 min
+    const bottom = Math.max(minuteOfDay(to, dayEnd), top + 1);
 
     const block = createElement("article", "event");
+    // Les occurrences d'une série partagent leur id : on surligne seulement celle choisie
+    block.classList.toggle("search-highlight", `${event.id}@${event.start}` === highlightedEventId);
     if (!colors[event.calendarId]){
         colors[event.calendarId] = getRandomColor()
     }
     block.style.borderColor = colors[event.calendarId]
-    block.style.top = `${(from - dayStart) / (dayEnd - dayStart) * 100}%`;
-    block.style.height = `${(to - from) / (dayEnd - dayStart) * 100}%`;
+    block.style.top = `${top / (24 * 60) * 100}%`;
+    block.style.height = `${(bottom - top) / (24 * 60) * 100}%`;
     block.style.setProperty("--lane", lane);
     block.style.setProperty("--lanes", lanes);
-    block.title = event.description ? `${event.title}\n${event.description}` : event.title;
+    block.title = eventTooltip(event);
     block.append(
-        createElement("strong", "event-title", event.title),
+        createElement("strong", "event-title", displayTitle(event)),
         createElement("span", "event-time", `${timeFormat.format(start)} – ${timeFormat.format(end)}`)
     );
 
@@ -334,8 +402,8 @@ function renderTimeGrid(days, events) {
 function renderMonthEvent(event, day) {
     const start = new Date(event.start);
     const item = createElement("span", "month-event");
-    item.textContent = `${start < day ? "(suite)" : timeFormat.format(start)} ${event.title}`;
-    item.title = event.description ? `${event.title}\n${event.description}` : event.title;
+    item.textContent = `${start < day ? "(suite)" : timeFormat.format(start)} ${displayTitle(event)}`;
+    item.title = eventTooltip(event);
 
     if (canWrite) {
         item.classList.add("editable");
@@ -413,6 +481,151 @@ async function fetchPeriod(period, date) {
     return { response, data: await response.json() };
 }
 
+function dateInputBoundary(value, inclusiveEnd = false) {
+    if (!value) return null;
+    const [year, month, day] = value.split("-").map(Number);
+    const date = new Date(year, month - 1, day);
+    if (inclusiveEnd) date.setDate(date.getDate() + 1);
+    return date.toISOString();
+}
+
+function hideSearchSuggestions() {
+    eventSearchSuggestions.hidden = true;
+    eventSearchInput.setAttribute("aria-expanded", "false");
+    eventSearchInput.removeAttribute("aria-activedescendant");
+    activeSuggestion = -1;
+}
+
+function setSearchPanelOpen(open) {
+    eventSearchPanel.hidden = !open;
+    toggleEventSearchButton.setAttribute("aria-expanded", String(open));
+    toggleEventSearchButton.setAttribute(
+        "aria-label",
+        open ? "Masquer la recherche" : "Ouvrir la recherche"
+    );
+    eventSearchToggleLabel.textContent = open ? "Masquer" : "Rechercher";
+
+    if (open) {
+        eventSearchInput.focus();
+    } else {
+        hideSearchSuggestions();
+    }
+}
+
+function renderSearchSuggestions(events) {
+    searchResults = events;
+    activeSuggestion = -1;
+    eventSearchInput.removeAttribute("aria-activedescendant");
+    eventSearchSuggestions.replaceChildren();
+
+    events.forEach((event, index) => {
+        const option = createElement("li", "event-search-suggestion");
+        option.id = `event-search-option-${index}`;
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        option.append(
+            createElement("span", "event-search-suggestion-title", displayTitle(event)),
+            createElement(
+                "span",
+                "event-search-suggestion-details",
+                // Pour une série, la date affichée est celle de l'occurrence trouvée
+                `${dayFormat.format(new Date(event.start))} · ${timeFormat.format(new Date(event.start))}`
+                    + (event.recurrence ? ` · ${describeRecurrence(event.recurrence).toLowerCase()}` : "")
+            ),
+            createElement(
+                "span",
+                "event-search-suggestion-creator",
+                `Créé par : ${event.creatorUsername || "Créateur inconnu"}`
+            )
+        );
+        option.addEventListener("click", () => selectSearchResult(event));
+        eventSearchSuggestions.append(option);
+    });
+
+    eventSearchSuggestions.hidden = events.length === 0;
+    eventSearchInput.setAttribute("aria-expanded", String(events.length > 0));
+}
+
+function setActiveSuggestion(index) {
+    if (searchResults.length === 0) return;
+    activeSuggestion = (index + searchResults.length) % searchResults.length;
+    for (const [optionIndex, option] of [...eventSearchSuggestions.children].entries()) {
+        const selected = optionIndex === activeSuggestion;
+        option.setAttribute("aria-selected", String(selected));
+        if (selected) {
+            eventSearchInput.setAttribute("aria-activedescendant", option.id);
+            option.scrollIntoView({ block: "nearest" });
+        }
+    }
+}
+
+async function searchEvents() {
+    const request = ++searchRequest;
+    const query = eventSearchInput.value.trim();
+    const from = dateInputBoundary(eventSearchFrom.value);
+    const to = dateInputBoundary(eventSearchTo.value, true);
+
+    if (!query && !from && !to) {
+        eventSearchStatus.textContent = "";
+        hideSearchSuggestions();
+        return;
+    }
+    if (query && query.length < 2) {
+        eventSearchStatus.textContent = "Saisissez au moins 2 caractères pour rechercher.";
+        hideSearchSuggestions();
+        return;
+    }
+    if (from && to && from >= to) {
+        eventSearchStatus.textContent = "La date de début doit précéder la date de fin.";
+        hideSearchSuggestions();
+        return;
+    }
+
+    const params = new URLSearchParams();
+    if (query) params.set("q", query);
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+
+    eventSearchStatus.textContent = "Recherche en cours…";
+    try {
+        const response = await fetch(
+            `/calendars/${encodeURIComponent(calendarId)}/events/search?${params}`,
+            { headers: { "Accept": "application/json" } }
+        );
+        const data = await response.json();
+        if (request !== searchRequest) return;
+        if (!response.ok) {
+            throw new Error(data.error || "La recherche a échoué.");
+        }
+
+        renderSearchSuggestions(data.events);
+        eventSearchStatus.textContent = data.events.length
+            ? data.hasMore ? "Affinez la recherche pour voir d'autres résultats." : `${data.events.length} résultat(s).`
+            : "Aucun rendez-vous trouvé.";
+    } catch (error) {
+        if (request !== searchRequest) return;
+        console.error(error);
+        hideSearchSuggestions();
+        eventSearchStatus.textContent = error.message || "La recherche est indisponible.";
+    }
+}
+
+function scheduleEventSearch() {
+    clearTimeout(searchTimer);
+    searchRequest++;
+    searchTimer = setTimeout(searchEvents, 250);
+}
+
+function selectSearchResult(event) {
+    clearTimeout(searchTimer);
+    eventSearchInput.value = event.title;
+    eventSearchStatus.textContent = "Rendez-vous sélectionné.";
+    setSearchPanelOpen(false);
+    highlightedEventId = `${event.id}@${event.start}`;
+    current = startOfDay(new Date(event.start));
+    setView("day");
+}
+
 // La grille déborde sur les mois voisins, on demande aussi ses semaines de début et de fin
 function monthRequests(firstDay) {
     const lastDay = new Date(firstDay.getFullYear(), firstDay.getMonth() + 1, 0);
@@ -430,7 +643,7 @@ function mergeEvents(results) {
     
         for (const calendar of result.data) {
             for (const event of calendar.events) {
-                events.set(event.id, event);
+                events.set(`${event.id}@${event.start}`, event);
             }
         }
     }
@@ -461,6 +674,11 @@ function setCanManageSharing(value) {
     manageSharingButton.hidden = !value;
 }
 
+function setCanViewHistory(value) {
+    historyLink.hidden = !value;
+}
+
+
 function setCanDelete(value) {
     deleteCalendarButton.hidden = !value;
     deleteCalendarSeparator.hidden = !value;
@@ -472,6 +690,7 @@ function showCalendar(calendar) {
     document.title = calendar.name;
     setCanRename(calendar.permission === ownerPermission);
     setCanManageSharing(calendar.permission === ownerPermission);
+    setCanViewHistory(calendar.permission === ownerPermission);
     setCanDelete(calendar.permission === ownerPermission);
 }
 
@@ -492,6 +711,7 @@ async function loadPeriod() {
             setCanExport(false);
             setCanRename(false);
             setCanManageSharing(false);
+            setCanViewHistory(false);
             setCanDelete(false);
             render(start, []);
             showMessage(errorMessages[failed.response.status] || failed.data.error || "Impossible de charger le calendrier");
@@ -508,6 +728,7 @@ async function loadPeriod() {
         setCanExport(false);
         setCanRename(false);
         setCanManageSharing(false);
+        setCanViewHistory(false);
         setCanDelete(false);
         render(start, []);
         showMessage("Le serveur est inaccessible, réessayez plus tard");
@@ -545,8 +766,15 @@ function openEventDialog(event = null, start = null) {
     eventDialogTitle.textContent = event ? "Modifier le rendez-vous" : "Nouveau rendez-vous";
     submitButton.textContent = event ? "Enregistrer" : "Ajouter";
     deleteButton.hidden = !event;
+    // Sur un rdv répété, on choisit de modifier cette occurrence (par défaut) ou toute la série
+    editScope.hidden = !event?.recurrence;
 
     const fields = eventForm.elements;
+    fields.frequency.value = event?.recurrence?.frequency ?? "";
+    fields.interval.value = event?.recurrence?.interval ?? 1;
+    fields.until.value = event?.recurrence?.until ?? "";
+    updateRecurrenceFields();
+
     if (event) {
         fields.title.value = event.title;
         fields.start.value = toInputValue(new Date(event.start));
@@ -566,6 +794,44 @@ function openEventDialog(event = null, start = null) {
 
     eventDialog.showModal();
     fields.title.focus();
+}
+
+// Vrai si on modifie une seule occurrence d'un rdv répété
+function editingSingleOccurrence() {
+    return Boolean(editedEvent?.recurrence) && eventForm.elements.scope.value === "occurrence";
+}
+
+// Affiche l'intervalle et la date de fin seulement quand le rdv se répète.
+// Une occurrence modifiée seule devient un rdv à part : elle n'a pas de répétition à choisir.
+function updateRecurrenceFields() {
+    const fields = eventForm.elements;
+    const frequency = fields.frequency.value;
+    const single = editingSingleOccurrence();
+    frequencyField.hidden = single;
+    recurrenceOptions.hidden = single || !frequency;
+    if (single || !frequency) return;
+
+    const interval = Number(fields.interval.value);
+    intervalPrefix.textContent = frequency === "semaine" ? "Toutes les" : "Tous les";
+    intervalUnit.textContent = recurrenceUnits[frequency][interval > 1 ? 1 : 0];
+}
+
+// Répétition à envoyer au serveur, ou une chaîne d'erreur
+function readRecurrence(form) {
+    const frequency = form.get("frequency");
+    if (!frequency) return null;
+
+    const interval = Number(form.get("interval"));
+    if (!Number.isInteger(interval) || interval < 1 || interval > 999) {
+        return "L'intervalle doit être un nombre entier entre 1 et 999";
+    }
+    return {
+        frequency,
+        interval,
+        until: form.get("until") || null,
+        // Une série garde son fuseau ; une nouvelle prend celui du navigateur
+        timeZone: editedEvent?.recurrence?.timeZone ?? timeZone
+    };
 }
 
 // Si on décale le début après la fin, la fin suit avec une heure d'écart
@@ -597,22 +863,46 @@ async function submitEvent(submit) {
         return;
     }
 
-    const url = editedEvent
-        ? `/calendars/${encodeURIComponent(calendarId)}/events/${editedEvent.id}`
-        : `/calendars/${encodeURIComponent(calendarId)}/events`;
+    const fields = {
+        start: start.toISOString(),
+        duration: (end - start) / 60000,
+        title,
+        description: form.get("description").trim() || null,
+        reminderTime: form.get("reminderTime") ? Number(form.get("reminderTime")) : null
+    };
+    const eventsUrl = `/calendars/${encodeURIComponent(calendarId)}/events`;
+    let url = eventsUrl;
+    let body = fields;
+
+    if (editingSingleOccurrence()) {
+        // L'occurrence est retirée de la série et remplacée par un rdv séparé
+        url = `${eventsUrl}/${editedEvent.id}/occurrences/${encodeURIComponent(editedEvent.start)}`;
+    } else {
+        const recurrence = readRecurrence(form);
+        if (typeof recurrence === "string") {
+            eventFormMessage.textContent = recurrence;
+            return;
+        }
+
+        // Toute la série devient un rdv unique : les autres occurrences vont disparaître
+        if (editedEvent?.recurrence && !recurrence
+            && !confirm("Ce rendez-vous ne se répétera plus : toutes les autres occurrences seront supprimées. Continuer ?")) {
+            return;
+        }
+        if (editedEvent) url = `${eventsUrl}/${editedEvent.id}`;
+        body = { ...fields, recurrence };
+        // Toute la série est modifiée depuis cette occurrence : le serveur décale la série comme
+        // l'occurrence, en heure locale (un écart en millisecondes se tromperait d'une heure si un
+        // changement d'heure les sépare). Si la répétition est retirée, le rdv garde la date choisie.
+        if (editedEvent?.seriesStart && recurrence) body.occurrenceStart = editedEvent.start;
+    }
 
     submitButton.disabled = true;
     try {
         const response = await fetch(url, {
             method: editedEvent ? "PATCH" : "POST",
             headers: { "Content-Type": "application/json", "Accept": "application/json" },
-            body: JSON.stringify({
-                start: start.toISOString(),
-                duration: (end - start) / 60000,
-                title,
-                description: form.get("description").trim() || null,
-                reminderTime: form.get("reminderTime") ? Number(form.get("reminderTime")) : null
-            })
+            body: JSON.stringify(body)
         });
         const data = await response.json();
 
@@ -633,6 +923,10 @@ async function submitEvent(submit) {
 }
 
 async function deleteEvent() {
+    if (editedEvent.recurrence) {
+        openDeleteRecurringDialog();
+        return;
+    }
     if (!confirm(`Supprimer « ${editedEvent.title} » ?`)) return;
 
     deleteButton.disabled = true;
@@ -656,6 +950,65 @@ async function deleteEvent() {
         eventFormMessage.textContent = "Le serveur est inaccessible, réessayez plus tard";
     } finally {
         deleteButton.disabled = false;
+    }
+}
+
+// Date (YYYY-MM-DD) de la veille d'un instant, dans le fuseau de la série
+function dayBefore(instant, zone) {
+    const local = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" })
+        .format(new Date(instant));
+    const [year, month, day] = local.split("-").map(Number);
+    return new Date(Date.UTC(year, month - 1, day - 1)).toISOString().slice(0, 10);
+}
+
+function openDeleteRecurringDialog() {
+    deleteRecurringMessage.textContent = "";
+    deleteRecurringText.textContent = `« ${editedEvent.title} » se répète (${describeRecurrence(editedEvent.recurrence).toLowerCase()}).`;
+    // Sur la première occurrence, « celle-ci et les suivantes » revient à toute la série
+    deleteFollowingButton.hidden = editedEvent.start === editedEvent.seriesStart;
+    deleteRecurringDialog.showModal();
+}
+
+// scope : "occurrence" (celle-ci seulement), "following" (celle-ci et les suivantes : la série
+// s'arrête la veille) ou "series" (toute la série)
+async function deleteRecurring(scope) {
+    const buttons = [deleteOccurrenceButton, deleteFollowingButton, deleteSeriesButton];
+    for (const button of buttons) button.disabled = true;
+    deleteRecurringMessage.textContent = "";
+
+    const url = `/calendars/${encodeURIComponent(calendarId)}/events/${editedEvent.id}`;
+    const requests = {
+        occurrence: () => [
+            `${url}/occurrences/${encodeURIComponent(editedEvent.start)}`,
+            { method: "DELETE", headers: { "Accept": "application/json" } }
+        ],
+        following: () => [url, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json", "Accept": "application/json" },
+            body: JSON.stringify({
+                recurrence: { ...editedEvent.recurrence, until: dayBefore(editedEvent.start, editedEvent.recurrence.timeZone) }
+            })
+        }],
+        series: () => [url, { method: "DELETE", headers: { "Accept": "application/json" } }]
+    };
+
+    try {
+        const response = await fetch(...requests[scope]());
+        // DELETE réussi : 204 sans corps
+        if (!response.ok) {
+            const data = await response.json();
+            deleteRecurringMessage.textContent = data.error || "Le rendez-vous n'a pas pu être supprimé";
+            return;
+        }
+
+        deleteRecurringDialog.close();
+        eventDialog.close();
+        loadPeriod();
+    } catch (error) {
+        console.error(error);
+        deleteRecurringMessage.textContent = "Le serveur est inaccessible, réessayez plus tard";
+    } finally {
+        for (const button of buttons) button.disabled = false;
     }
 }
 
@@ -987,10 +1340,12 @@ async function exportIcs() {
     }
 }
 
-function importSummary({ imported, duplicates, skipped }) {
+function importSummary({ imported, duplicates, skipped, simplified }) {
     const parts = [`${imported} rendez-vous importé${imported > 1 ? "s" : ""}`];
     if (duplicates) parts.push(`${duplicates} déjà présent${duplicates > 1 ? "s" : ""}`);
     if (skipped) parts.push(`${skipped} ignoré${skipped > 1 ? "s" : ""} (invalide${skipped > 1 ? "s" : ""})`);
+    // Répétitions trop complexes (plusieurs jours par semaine, exceptions...) : voir server/ics/ics.js
+    if (simplified) parts.push(`${simplified} répétition${simplified > 1 ? "s" : ""} simplifiée${simplified > 1 ? "s" : ""}`);
     return `${parts.join(", ")}.`;
 }
 
@@ -1068,9 +1423,49 @@ for (const button of viewButtons) {
     button.addEventListener("click", () => setView(button.dataset.view));
 }
 
+toggleEventSearchButton.addEventListener("click", () => {
+    setSearchPanelOpen(eventSearchPanel.hidden);
+});
+eventSearchInput.addEventListener("input", scheduleEventSearch);
+eventSearchFrom.addEventListener("change", scheduleEventSearch);
+eventSearchTo.addEventListener("change", scheduleEventSearch);
+eventSearchInput.addEventListener("keydown", (keyEvent) => {
+    if (keyEvent.key === "ArrowDown" && !eventSearchSuggestions.hidden) {
+        keyEvent.preventDefault();
+        setActiveSuggestion(activeSuggestion + 1);
+    } else if (keyEvent.key === "ArrowUp" && !eventSearchSuggestions.hidden) {
+        keyEvent.preventDefault();
+        setActiveSuggestion(activeSuggestion < 0 ? searchResults.length - 1 : activeSuggestion - 1);
+    } else if (keyEvent.key === "Enter" && activeSuggestion >= 0) {
+        keyEvent.preventDefault();
+        selectSearchResult(searchResults[activeSuggestion]);
+    } else if (keyEvent.key === "Escape") {
+        hideSearchSuggestions();
+    }
+});
+clearEventSearchButton.addEventListener("click", () => {
+    clearTimeout(searchTimer);
+    searchRequest++;
+    eventSearchInput.value = "";
+    eventSearchFrom.value = "";
+    eventSearchTo.value = "";
+    eventSearchStatus.textContent = "";
+    hideSearchSuggestions();
+});
+document.addEventListener("click", (clickEvent) => {
+    if (!clickEvent.target.closest(".calendar-search")) hideSearchSuggestions();
+});
+
 addButton.addEventListener("click", () => openEventDialog());
 eventForm.addEventListener("submit", submitEvent);
 eventForm.elements.start.addEventListener("change", keepEndAfterStart);
+eventForm.elements.frequency.addEventListener("change", updateRecurrenceFields);
+eventForm.elements.interval.addEventListener("input", updateRecurrenceFields);
+deleteOccurrenceButton.addEventListener("click", () => deleteRecurring("occurrence"));
+deleteFollowingButton.addEventListener("click", () => deleteRecurring("following"));
+deleteSeriesButton.addEventListener("click", () => deleteRecurring("series"));
+for (const radio of eventForm.elements.scope) radio.addEventListener("change", updateRecurrenceFields);
+document.querySelector("#delete-recurring-cancel").addEventListener("click", () => deleteRecurringDialog.close());
 deleteButton.addEventListener("click", deleteEvent);
 document.querySelector("#event-cancel").addEventListener("click", () => eventDialog.close());
 

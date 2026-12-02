@@ -29,12 +29,16 @@ CREATE TABLE calendarUser (
 
 CREATE TABLE logs (
   id INTEGER PRIMARY KEY,
-  user_id TEXT NOT NULL,
+  user_id TEXT,
+  actor_username TEXT NOT NULL,
   description TEXT NOT NULL,
   date TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  -- Un utilisateur ayant des logs ne peut pas etre supprime directement.
-  FOREIGN KEY (user_id) REFERENCES user(id) ON DELETE RESTRICT
+  action TEXT NOT NULL DEFAULT 'legacy',
+  event_id INTEGER,
+  details TEXT NOT NULL DEFAULT '{}',
+  FOREIGN KEY (user_id) REFERENCES user(id) ON DELETE SET NULL
 );
+CREATE INDEX idx_logs_event_creator ON logs (action, event_id, date, id);
 
 CREATE TABLE history2Calendar (
   logs_id INTEGER NOT NULL,
@@ -43,6 +47,8 @@ CREATE TABLE history2Calendar (
   FOREIGN KEY (logs_id) REFERENCES logs(id) ON DELETE CASCADE,
   FOREIGN KEY (calendar_id) REFERENCES calendar(id) ON DELETE CASCADE
 );
+CREATE INDEX idx_history2Calendar_calendar ON history2Calendar (calendar_id, logs_id);
+CREATE INDEX idx_logs_date ON logs (date, id);
 
 CREATE TABLE event (
   id INTEGER PRIMARY KEY,
@@ -79,6 +85,15 @@ CREATE TABLE frequency2Event (
   time_zone TEXT NOT NULL DEFAULT 'UTC',
   PRIMARY KEY (frequency_id, event_id),
   FOREIGN KEY (frequency_id) REFERENCES frequency(id) ON DELETE RESTRICT,
+  FOREIGN KEY (event_id) REFERENCES event(id) ON DELETE CASCADE
+);
+
+-- Occurrences retirees d'un rendez-vous repete (supprimees, ou modifiees a part : la version
+-- modifiee devient un rendez-vous separe)
+CREATE TABLE eventException (
+  event_id INTEGER NOT NULL,
+  occurrence_start TEXT NOT NULL, -- Debut (ISO UTC) de l'occurrence retiree de la serie
+  PRIMARY KEY (event_id, occurrence_start),
   FOREIGN KEY (event_id) REFERENCES event(id) ON DELETE CASCADE
 );
 

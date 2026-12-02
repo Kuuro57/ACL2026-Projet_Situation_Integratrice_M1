@@ -22,6 +22,7 @@
             <button type="button" id="add-extra-calendar-button" class="dropdown-tem" role="menuitem"> ajouter un calendrier</button>
             <button type="button" id="rename-calendar" class="dropdown-item" role="menuitem" hidden>Renommer</button>
             <button type="button" id="manage-sharing" class="dropdown-item" role="menuitem" hidden>Gérer le partage</button>
+            <a id="calendar-history" class="dropdown-item" role="menuitem" href="/calendarview/<%= calendarId %>/history" hidden>Voir l'historique</a>
             <button type="button" id="export-ics" class="dropdown-item" role="menuitem" hidden>Exporter (.ics)</button>
             <button type="button" id="import-ics" class="dropdown-item" role="menuitem" hidden>Importer (.ics)</button>
             <div id="delete-calendar-separator" class="dropdown-separator" role="separator" hidden></div>
@@ -48,6 +49,38 @@
         </nav>
       </header>
 
+      <section class="calendar-search" aria-label="Recherche de rendez-vous">
+        <button type="button" id="toggle-event-search" class="button-secondary calendar-search-toggle"
+          aria-expanded="false" aria-controls="event-search-panel" aria-label="Ouvrir la recherche">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="10.5" cy="10.5" r="6.5"></circle>
+            <path d="m15.5 15.5 5 5"></path>
+          </svg>
+          <span id="event-search-toggle-label">Rechercher</span>
+        </button>
+        <div id="event-search-panel" class="calendar-search-panel" hidden>
+          <div class="calendar-search-fields">
+            <div class="form-field calendar-search-query">
+              <label for="event-search">Rechercher un rendez-vous</label>
+              <input id="event-search" type="search" autocomplete="off" role="combobox"
+                aria-autocomplete="list" aria-expanded="false" aria-controls="event-search-suggestions"
+                placeholder="Titre ou description" />
+            </div>
+            <div class="form-field">
+              <label for="event-search-from">À partir du</label>
+              <input id="event-search-from" type="date" />
+            </div>
+            <div class="form-field">
+              <label for="event-search-to">Jusqu'au</label>
+              <input id="event-search-to" type="date" />
+            </div>
+            <button type="button" id="clear-event-search" class="button-secondary">Effacer</button>
+          </div>
+          <ul id="event-search-suggestions" class="event-search-suggestions" role="listbox" hidden></ul>
+          <p id="event-search-status" class="event-search-status" aria-live="polite"></p>
+        </div>
+      </section>
+
       <p id="calendar-message" role="alert" aria-live="polite" hidden></p>
 
       <div class="calendar-scroll">
@@ -58,6 +91,12 @@
     <dialog id="event-dialog" aria-labelledby="event-dialog-title">
       <form id="event-form" novalidate>
         <h2 id="event-dialog-title">Nouveau rendez-vous</h2>
+
+        <fieldset id="edit-scope" class="edit-scope" hidden>
+          <legend>Ce rendez-vous se répète. Modifier :</legend>
+          <label><input type="radio" name="scope" value="occurrence" checked /> Cette occurrence</label>
+          <label><input type="radio" name="scope" value="series" /> Toute la série</label>
+        </fieldset>
 
         <div class="form-field">
           <label for="event-title">Titre</label>
@@ -72,6 +111,32 @@
           <div class="form-field">
             <label for="event-end">Fin</label>
             <input id="event-end" name="end" type="datetime-local" required />
+          </div>
+        </div>
+
+        <div id="frequency-field" class="form-field">
+          <label for="event-frequency">Répétition</label>
+          <select id="event-frequency" name="frequency">
+            <option value="">Ne se répète pas</option>
+            <option value="jour">Tous les jours</option>
+            <option value="semaine">Toutes les semaines</option>
+            <option value="mois">Tous les mois</option>
+            <option value="annee">Tous les ans</option>
+          </select>
+        </div>
+
+        <div id="recurrence-options" class="form-row" hidden>
+          <div class="form-field">
+            <label for="event-interval">Intervalle</label>
+            <div class="interval-field">
+              <span id="event-interval-prefix">Tous les</span>
+              <input id="event-interval" name="interval" type="number" min="1" max="999" step="1" value="1" />
+              <span id="event-interval-unit">jour</span>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="event-until">Jusqu'au (facultatif)</label>
+            <input id="event-until" name="until" type="date" />
           </div>
         </div>
 
@@ -100,6 +165,21 @@
           <button type="submit" id="event-submit">Ajouter</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog id="delete-recurring-dialog" aria-labelledby="delete-recurring-title">
+      <div class="delete-recurring">
+        <h2 id="delete-recurring-title">Supprimer un rendez-vous répété</h2>
+        <p id="delete-recurring-text"></p>
+        <p id="delete-recurring-message" role="alert" aria-live="polite"></p>
+        <div class="delete-recurring-actions">
+          <button type="button" id="delete-occurrence" class="button-danger">Cette occurrence uniquement</button>
+          <button type="button" id="delete-following" class="button-danger">Cette occurrence et les suivantes</button>
+          <button type="button" id="delete-series" class="button-danger">Toute la série</button>
+          <!-- autofocus : un Entrée réflexe à l'ouverture ne doit rien supprimer -->
+          <button type="button" id="delete-recurring-cancel" class="button-secondary" autofocus>Annuler</button>
+        </div>
+      </div>
     </dialog>
 
     <dialog id="rename-dialog" aria-labelledby="rename-dialog-title">

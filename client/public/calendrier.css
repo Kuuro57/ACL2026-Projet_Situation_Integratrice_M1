@@ -111,6 +111,99 @@ main {
   gap: 8px;
 }
 
+.calendar-search {
+  position: relative;
+  z-index: 3;
+  margin-bottom: 16px;
+}
+
+.calendar-search-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.calendar-search-toggle svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.calendar-search-panel {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.calendar-search-panel[hidden] {
+  display: none;
+}
+
+.calendar-search-fields {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) minmax(130px, 1fr) minmax(130px, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.event-search-suggestions {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 4;
+  width: min(100%, 560px);
+  max-height: 280px;
+  margin: 4px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #ffffff;
+  box-shadow: 0 8px 20px rgb(0 0 0 / 12%);
+}
+
+.event-search-suggestions[hidden] {
+  display: none;
+}
+
+.event-search-suggestion {
+  display: grid;
+  width: 100%;
+  gap: 3px;
+  padding: 10px 12px;
+  cursor: pointer;
+  color: inherit;
+  background: #ffffff;
+  font-weight: normal;
+  text-align: left;
+}
+
+.event-search-suggestion:hover,
+.event-search-suggestion[aria-selected="true"] {
+  background: #eeeeee;
+}
+
+.event-search-suggestion-title {
+  font-weight: 600;
+}
+
+.event-search-suggestion-details,
+.event-search-suggestion-creator,
+.event-search-status {
+  color: #666666;
+  font-size: 0.85rem;
+}
+
+.event-search-status {
+  min-height: 1.2em;
+  margin: 5px 0 0;
+}
+
 button {
   min-width: 40px;
   padding: 8px 12px;
@@ -448,6 +541,80 @@ textarea {
   font-size: 0.9rem;
 }
 
+/* Répétition d'un rendez-vous ; .form-row impose display: grid, qui l'emporterait sur hidden */
+#recurrence-options[hidden],
+#frequency-field[hidden],
+.edit-scope[hidden] {
+  display: none;
+}
+
+.edit-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.edit-scope legend {
+  padding: 0 4px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.edit-scope label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+}
+
+.edit-scope input {
+  width: auto;
+}
+
+.interval-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.interval-field input {
+  width: 72px;
+  flex: none;
+}
+
+.delete-recurring {
+  display: grid;
+  gap: 14px;
+}
+
+.delete-recurring p {
+  margin: 0;
+}
+
+#delete-recurring-message {
+  color: #a12626;
+  font-size: 0.9rem;
+}
+
+#delete-recurring-message:empty {
+  display: none;
+}
+
+.delete-recurring-actions {
+  display: grid;
+  gap: 8px;
+}
+
+/* .button-danger pousse les autres boutons à droite dans les fenêtres : pas ici */
+.delete-recurring-actions .button-danger {
+  margin-right: 0;
+}
+
 /* Panneau de partage */
 #share-dialog {
   width: min(100% - 32px, 560px);
@@ -571,6 +738,13 @@ textarea {
   outline: none;
 }
 
+.event.search-highlight,
+.event.search-highlight:hover {
+  border-left-color: var(--now);
+  background: #fff0ef;
+  outline: 2px solid var(--now);
+}
+
 .month-event.editable:hover {
   background: #e0e0e0;
 }
@@ -602,7 +776,8 @@ textarea {
   }
 
   .form-row,
-  .share-add {
+  .share-add,
+  .calendar-search-fields {
     grid-template-columns: 1fr;
   }
 

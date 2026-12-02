@@ -1,3 +1,5 @@
+import { recurrenceFromRow, recurrenceToRow } from "../recurrence/recurrence.js";
+
 /**
  * On garde les mêmes champs côté service, sans lui faire connaître les noms des colonnes SQL.
  */
@@ -13,8 +15,25 @@ function toEvent(row) {
         duration: row.duration,
         title: row.title,
         description: row.description,
-        reminderTime: row.reminderTime
+        reminderTime: row.reminderTime,
+        creatorUsername: row.creator_username ?? null,
+        recurrence: recurrenceFromRow(row)
     };
+}
+
+/**
+ * Ajoute à chaque RDV répété la liste de ses occurrences retirées (exceptions)
+ * @param {Object[]} events RDV
+ * @param {function(number[]): { event_id: number, occurrence_start: string }[]} findExceptionsFor Requête du DAO
+ * @returns {Object[]} Les mêmes RDV ; exceptions vaut [] pour un RDV répété sans exception
+ */
+export function withExceptions(events, findExceptionsFor) {
+    const recurring = events.filter(event => event.recurrence);
+    const byEvent = new Map(recurring.map(event => [event.id, []]));
+    for (const row of findExceptionsFor(recurring.map(event => event.id))) {
+        byEvent.get(row.event_id)?.push(row.occurrence_start);
+    }
+    return events.map(event => byEvent.has(event.id) ? { ...event, exceptions: byEvent.get(event.id) } : event);
 }
 
 /**
@@ -69,32 +88,66 @@ export class EventRepository {
      * Renvoie tous les RDV du calendrier, triés par date de début.
      */
     findAllByCalendar(calendarId) {
-        return this.eventDao.findAllByCalendar(calendarId).map(toEvent);
+        return withExceptions(
+            this.eventDao.findAllByCalendar(calendarId).map(toEvent),
+            ids => this.eventDao.findExceptionsFor(ids)
+        );
+    }
+
+    /**
+     * Débuts (ISO UTC) des occurrences retirées de la série
+     */
+    findExceptions(eventId) {
+        return this.eventDao.findExceptionsFor([eventId]).map(row => row.occurrence_start);
+    }
+
+    addException(eventId, occurrenceStart) {
+        this.eventDao.addException(eventId, occurrenceStart);
+    }
+
+    setExceptions(eventId, occurrenceStarts) {
+        this.eventDao.setExceptions(eventId, occurrenceStarts);
+    }
+
+    linkToCalendar(eventId, calendarId) {
+        this.eventDao.linkToCalendar(eventId, calendarId);
+    }
+
+    /**
+     * Recherche des rendez-vous par texte et/ou intervalle de dates.
+     */
+    searchByCalendar(calendarId, options) {
+        return withExceptions(
+            this.eventDao.searchByCalendar(calendarId, options).map(toEvent),
+            ids => this.eventDao.findExceptionsFor(ids)
+        );
     }
 
     /**
      * Enregistre les champs du rendez-vous et renvoie l'objet créé avec son id.
      */
-    create(calendarId, { start, duration, title, description = null, reminderTime = null }) {
+    create(calendarId, { start, duration, title, description = null, reminderTime = null, recurrence = null }) {
         return toEvent(this.eventDao.create(calendarId, {
             start,
             duration,
             title,
             description,
-            reminderTime
+            reminderTime,
+            recurrence: recurrenceToRow(recurrence)
         }));
     }
 
     /**
      * Transmet les champs déjà validés par le service au DAO.
      */
-    update(calendarId, eventId, { start, duration, title, description, reminderTime }) {
+    update(calendarId, eventId, { start, duration, title, description, reminderTime, recurrence = null }) {
         return toEvent(this.eventDao.update(calendarId, eventId, {
             start,
             duration,
             title,
             description,
-            reminderTime
+            reminderTime,
+            recurrence: recurrenceToRow(recurrence)
         }));
     }
 

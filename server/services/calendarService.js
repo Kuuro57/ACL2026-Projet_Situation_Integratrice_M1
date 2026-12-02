@@ -1,5 +1,6 @@
 import { DateTime, IANAZone } from "luxon";
 import { ApplicationError } from "../errors/applicationError.js";
+import { expandOccurrences } from "../recurrence/recurrence.js";
 
 const ownerPermission = "proprietaire";
 const readPermissions = new Set([ownerPermission, "editeur", "visiteur"]);
@@ -134,8 +135,9 @@ export class CalendarService {
     /**
      * @param {import("../repositories/calendarRepository.js").CalendarRepository} calendarRepository Repository des calendriers
      */
-    constructor(calendarRepository) {
+    constructor(calendarRepository, activityService) {
         this.calendarRepository = calendarRepository;
+        this.activityService = activityService;
     }
 
     /**
@@ -178,7 +180,12 @@ export class CalendarService {
 
         return this.calendarRepository.transaction(() => {
             this.requireExistingUser(userId);
-            return this.calendarRepository.create(userId, calendar);
+            const created = this.calendarRepository.create(userId, calendar);
+            this.activityService.record(
+                userId, created.id, "calendar_created", `Agenda créé : ${created.name}`,
+                { name: created.name }
+            );
+            return created;
         }, true);
     }
 
@@ -210,7 +217,12 @@ export class CalendarService {
                 );
             }
 
-            return this.calendarRepository.rename(id, userId, { name });
+            const renamed = this.calendarRepository.rename(id, userId, { name });
+            this.activityService.record(
+                userId, id, "calendar_renamed", `Agenda renommé : ${name}`,
+                { name: { before: calendar.name, after: name } }
+            );
+            return renamed;
         }, true);
     }
 
@@ -257,11 +269,12 @@ export class CalendarService {
                 throw new ApplicationError("CALENDAR_ACCESS_DENIED", "Vous ne pouvez pas consulter ce calendrier.");
             }
 
-            return {
-                calendar,
-                period,
-                events: this.calendarRepository.findEvents(id, period.start, period.end)
-            };
+            // Un RDV répété est remplacé par ses occurrences dans la période
+            const events = this.calendarRepository.findEvents(id, period.start, period.end)
+                .flatMap(event => expandOccurrences(event, period.start, period.end))
+                .sort((first, second) => Date.parse(first.start) - Date.parse(second.start) || first.id - second.id);
+
+            return { calendar, period, events };
         });
     }
 
@@ -303,7 +316,13 @@ export class CalendarService {
                 throw new ApplicationError("USER_ALREADY_ADDED", "Cet utilisateur a déjà accès au calendrier.");
             }
 
-            return this.calendarRepository.addUser(id, newUserId, permission);
+            const addedCalendar = this.calendarRepository.addUser(id, newUserId, permission);
+            const member = this.calendarRepository.findMember(id, newUserId);
+            this.activityService.record(
+                userId, id, "member_added", `${member.username} a été ajouté en ${permission}`,
+                { username: member.username, permission }
+            );
+            return addedCalendar;
         }, true);
     }
 
@@ -333,8 +352,22 @@ export class CalendarService {
                 );
             }
 
+            // Pas de log ici : l'historique de l'agenda est supprimé avec lui
             this.calendarRepository.delete(id);
         }, true);
+    }
+
+    /**
+     * Renvoie l'historique d'un agenda, réservé à son propriétaire.
+     */
+    listHistory(userId, calendarId) {
+        this.requireUser(userId);
+        const id = parseCalendarId(calendarId);
+
+        return this.calendarRepository.transaction(() => {
+            this.requireOwner(userId, id, "Seul le propriétaire peut consulter l'historique de ce calendrier.");
+            return this.activityService.findByCalendar(id);
+        });
     }
 
     /**
@@ -414,8 +447,16 @@ export class CalendarService {
 
         return this.calendarRepository.transaction(() => {
             this.requireOwner(userId, id, "Seul le propriétaire peut gérer le partage de ce calendrier.");
-            this.requireSharedMember(id, memberId);
-            return this.calendarRepository.updateMemberPermission(id, memberId, permission);
+            const member = this.requireSharedMember(id, memberId);
+            const updated = this.calendarRepository.updateMemberPermission(id, memberId, permission);
+            this.activityService.record(
+                userId,
+                id,
+                "member_permission_changed",
+                `Droit de ${member.username} modifié : ${permission}`,
+                { username: member.username, permission: { before: member.permission, after: permission } }
+            );
+            return updated;
         }, true);
     }
 
@@ -434,8 +475,15 @@ export class CalendarService {
 
         this.calendarRepository.transaction(() => {
             this.requireOwner(userId, id, "Seul le propriétaire peut gérer le partage de ce calendrier.");
-            this.requireSharedMember(id, memberId);
+            const member = this.requireSharedMember(id, memberId);
             this.calendarRepository.removeMember(id, memberId);
+            this.activityService.record(
+                userId,
+                id,
+                "member_removed",
+                `${member.username} a été retiré de l'agenda`,
+                { username: member.username, permission: member.permission }
+            );
         }, true);
     }
 

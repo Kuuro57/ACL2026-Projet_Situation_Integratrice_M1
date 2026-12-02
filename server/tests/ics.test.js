@@ -78,9 +78,12 @@ test("parseIcs relit ce que toIcs écrit", () => {
             duration: 90,
             title: events[0].title,
             description: "Ligne 1\nLigne 2",
-            reminderTime: 15
+            reminderTime: 15,
+            recurrence: null
         }],
-        skipped: 0
+        meta: [{ uid: "event-1-calendar-1@acl2026-agenda", recurrenceId: null, exceptions: [] }],
+        skipped: 0,
+        simplified: 0
     });
 });
 
@@ -147,7 +150,8 @@ test("parseIcs ignore les VEVENT inutilisables et refuse un fichier qui n'est pa
     assert.equal(skipped, 2);
     // Sans titre ni fin : titre par défaut et durée d'une heure
     assert.deepEqual(events, [{
-        start: "2026-12-01T10:00:00.000Z", duration: 60, title: "Sans titre", description: null, reminderTime: null
+        start: "2026-12-01T10:00:00.000Z", duration: 60, title: "Sans titre", description: null, reminderTime: null,
+        recurrence: null
     }]);
     assert.equal(parseIcs("bonjour"), null);
 });
@@ -227,10 +231,21 @@ test("un agenda exporté puis réimporté dans un autre agenda garde ses rendez-
 
     const first = await importIcs(target.id, text, owner.cookie);
     assert.equal(first.response.status, 200);
-    assert.deepEqual(first.data, { imported: 2, duplicates: 0, skipped: 0 });
+    assert.deepEqual(first.data, { imported: 2, duplicates: 0, skipped: 0, simplified: 0 });
 
     const again = await importIcs(target.id, text, owner.cookie);
-    assert.deepEqual(again.data, { imported: 0, duplicates: 2, skipped: 0 });
+    assert.deepEqual(again.data, { imported: 0, duplicates: 2, skipped: 0, simplified: 0 });
+
+    const history = await json(`/calendars/${target.id}/history`, { cookie: owner.cookie });
+    const imports = history.data.filter(activity => activity.action === "ics_imported");
+    assert.equal(imports.length, 2);
+    assert.deepEqual(imports.map(activity => activity.details.imported), [0, 2]);
+    assert.equal(imports[1].details.events.length, 2);
+    assert.deepEqual(imports[1].details.events.map(event => event.title), ["Réunion", "TD"]);
+
+    const search = await json(`/calendars/${target.id}/events/search?q=Réunion`, { cookie: owner.cookie });
+    assert.equal(search.response.status, 200);
+    assert.equal(search.data.events[0].creatorUsername, "owner");
 
     const week = await json(`/calendars/${target.id}/week?date=2026-11-26&timeZone=Europe/Paris`, { cookie: owner.cookie });
     assert.deepEqual(

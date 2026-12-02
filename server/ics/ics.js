@@ -1,10 +1,24 @@
 import { DateTime, Duration } from "luxon";
+import { MAX_INTERVAL, isValidTimeZone, lastOccurrenceDate, untilInstant } from "../recurrence/recurrence.js";
 
 /*
  * Conversion entre nos rendez-vous et le format iCalendar (RFC 5545).
- * On ne gère que ce que notre modèle sait stocker : début, durée, titre, description et un rappel.
- * Les récurrences (RRULE) ne sont pas reprises : seule la première occurrence est importée.
+ * On ne gère que ce que notre modèle sait stocker : début, durée, titre, description, un rappel
+ * et une répétition simple (RRULE tous les N jours / semaines / mois / ans, avec UNTIL ou COUNT).
+ * Les occurrences retirées d'une série s'écrivent en EXDATE. Une occurrence modifiée à part est chez
+ * nous un RDV séparé : elle est exportée comme tel, et à l'import un VEVENT avec RECURRENCE-ID
+ * devient un RDV séparé plus une exception sur sa série (retrouvée par son UID).
+ * Une répétition plus riche (« le lundi et le mercredi », « le 2e mardi »…) ou avec des dates
+ * ajoutées (RDATE) ne peut pas être reprise telle quelle : l'import la compte dans « simplified ».
  */
+
+// Nos fréquences <-> FREQ d'un RRULE
+const RRULE_FREQUENCIES = { jour: "DAILY", semaine: "WEEKLY", mois: "MONTHLY", annee: "YEARLY" };
+const FREQUENCIES_BY_RRULE = Object.fromEntries(
+    Object.entries(RRULE_FREQUENCIES).map(([frequency, rrule]) => [rrule, frequency])
+);
+// Luxon numérote les jours de 1 (lundi) à 7 (dimanche)
+const RRULE_WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
 const CRLF = "\r\n";
 // Durée donnée à un rendez-vous qui n'a ni DTEND ni DURATION
@@ -50,6 +64,30 @@ function formatUtc(date) {
     return DateTime.fromISO(date, { zone: "utc" }).toFormat("yyyyMMdd'T'HHmmss'Z'");
 }
 
+// Un RDV répété garde son heure locale : on écrit DTSTART avec son fuseau (TZID), sinon les
+// autres agendas répéteraient l'heure UTC et le RDV se décalerait d'une heure au changement d'heure.
+// Le fuseau IANA est écrit sans bloc VTIMEZONE, ce que Google, Apple et Thunderbird acceptent.
+// NOM:20261201T090000Z, ou NOM;TZID=Europe/Paris:20261201T100000 pour un RDV répété
+function formatDate(name, date, timeZone) {
+    if (!timeZone || timeZone === "UTC") return `${name}:${formatUtc(date)}`;
+    const local = DateTime.fromISO(date, { zone: "utc" }).setZone(timeZone).toFormat("yyyyMMdd'T'HHmmss");
+    return `${name};TZID=${timeZone}:${local}`;
+}
+
+function formatDates(event, end) {
+    const timeZone = event.recurrence?.timeZone;
+    return [formatDate("DTSTART", event.start, timeZone), formatDate("DTEND", end, timeZone)];
+}
+
+// FREQ=WEEKLY;INTERVAL=2;UNTIL=20270630T215959Z (UNTIL doit être en UTC quand DTSTART a un TZID)
+function formatRule(recurrence) {
+    const parts = [`FREQ=${RRULE_FREQUENCIES[recurrence.frequency]}`];
+    if (recurrence.interval > 1) parts.push(`INTERVAL=${recurrence.interval}`);
+    const until = untilInstant(recurrence);
+    if (until) parts.push(`UNTIL=${until.toUTC().toFormat("yyyyMMdd'T'HHmmss'Z'")}`);
+    return parts.join(";");
+}
+
 /**
  * Transforme un agenda et ses rendez-vous en fichier .ics
  * @param {{ id: number, name: string }} calendar Agenda exporté
@@ -74,10 +112,16 @@ export function toIcs(calendar, events, now = new Date()) {
             "BEGIN:VEVENT",
             `UID:event-${event.id}-calendar-${calendar.id}@acl2026-agenda`,
             `DTSTAMP:${stamp}`,
-            `DTSTART:${formatUtc(event.start)}`,
-            `DTEND:${formatUtc(end)}`,
+            ...formatDates(event, end),
             `SUMMARY:${escapeText(event.title)}`
         );
+        if (event.recurrence) {
+            lines.push(`RRULE:${formatRule(event.recurrence)}`);
+            // Même format que DTSTART, comme le demande la RFC
+            for (const exception of event.exceptions ?? []) {
+                lines.push(formatDate("EXDATE", exception, event.recurrence.timeZone));
+            }
+        }
         if (event.description) {
             lines.push(`DESCRIPTION:${escapeText(event.description)}`);
         }
@@ -126,10 +170,23 @@ function parseLine(line) {
 
 /**
  * Lit une date iCalendar : 20261126T093000Z (UTC), 20261126T093000 avec ou sans TZID, ou 20261126 (journée)
- * @returns {{ date: DateTime, allDay: boolean } | null}
+ * @returns {{ date: DateTime, allDay: boolean, zone: string } | null} zone : fuseau utilisé (UTC pour un Z)
  */
+// TZID -> fuseau IANA utilisable. Un décalage fixe (« UTC+1 ») devient Etc/GMT-1 (signe inversé
+// dans la base IANA). Un fuseau inconnu (ex. Windows « Romance Standard Time ») donne le fuseau par défaut.
+function knownZone(tzid, defaultZone) {
+    if (!tzid) return defaultZone;
+    if (isValidTimeZone(tzid)) return tzid;
+    const zone = DateTime.now().setZone(tzid);
+    if (zone.isValid && zone.zone.isUniversal && zone.offset % 60 === 0) {
+        const hours = zone.offset / 60;
+        return hours === 0 ? "UTC" : `Etc/GMT${hours > 0 ? "-" : "+"}${Math.abs(hours)}`;
+    }
+    return defaultZone;
+}
+
 function parseDate(property, defaultZone) {
-    const value = property.value.trim();
+    const value = property.value.trim().toUpperCase();
     const dateOnly = value.match(/^(\d{4})(\d{2})(\d{2})$/);
     const dateTime = value.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/);
     if (!dateOnly && !dateTime) return null;
@@ -137,13 +194,60 @@ function parseDate(property, defaultZone) {
     const parts = (dateOnly ?? dateTime).slice(1, dateOnly ? 4 : 7).map(Number);
     const [year, month, day, hour = 0, minute = 0, second = 0] = parts;
     // Une heure sans Z ni TZID est une heure « flottante » : on la lit dans le fuseau de l'utilisateur
-    // Outlook écrit parfois des fuseaux Windows (« Romance Standard Time ») : on retombe alors sur le fuseau par défaut
-    const tzid = property.params.TZID;
-    const knownZone = tzid && DateTime.now().setZone(tzid).isValid ? tzid : defaultZone;
-    const zone = dateTime?.[7] === "Z" ? "utc" : knownZone;
+    const zone = dateTime?.[7] === "Z" ? "UTC" : knownZone(property.params.TZID, defaultZone);
     const date = DateTime.fromObject({ year, month, day, hour, minute, second }, { zone });
 
-    return date.isValid ? { date, allDay: Boolean(dateOnly) } : null;
+    return date.isValid ? { date, allDay: Boolean(dateOnly), zone } : null;
+}
+
+/**
+ * Traduit un RRULE en répétition, ou null s'il ne peut pas être représenté exactement.
+ * Les options BYxxx sont acceptées seulement quand elles ne font que répéter le début du RDV
+ * (Google écrit par exemple « FREQ=WEEKLY;BYDAY=MO » pour un RDV du lundi).
+ */
+function parseRule(value, start) {
+    const parts = {};
+    for (const part of value.split(";")) {
+        // « FREQ=WEEKLY; » : un point-virgule final ne doit pas faire refuser la règle
+        if (!part.trim()) continue;
+        const [key, ...rest] = part.split("=");
+        parts[key.trim().toUpperCase()] = rest.join("=").trim().toUpperCase();
+    }
+
+    const frequency = FREQUENCIES_BY_RRULE[parts.FREQ];
+    const interval = parts.INTERVAL === undefined ? 1 : Number(parts.INTERVAL);
+    if (!frequency || !Number.isSafeInteger(interval) || interval < 1 || interval > MAX_INTERVAL) return null;
+
+    const local = start.date;
+    const sameAsStart = {
+        BYDAY: rule => frequency === "semaine" && rule === RRULE_WEEKDAYS[local.weekday - 1],
+        BYMONTHDAY: rule => (frequency === "mois" || frequency === "annee") && Number(rule) === local.day,
+        BYMONTH: rule => frequency === "annee" && Number(rule) === local.month,
+        WKST: () => true
+    };
+    for (const [key, rule] of Object.entries(parts)) {
+        if (["FREQ", "INTERVAL", "UNTIL", "COUNT"].includes(key)) continue;
+        if (!sameAsStart[key] || !sameAsStart[key](rule)) return null;
+    }
+
+    const recurrence = { frequency, interval, until: null, timeZone: start.zone };
+    if (parts.UNTIL) {
+        const until = parseDate({ value: parts.UNTIL, params: {} }, start.zone);
+        if (!until) return null;
+        // UNTIL est un instant : si l'heure de l'occurrence ce jour-là est après lui, ce jour est exclu
+        const untilLocal = until.date.setZone(start.zone);
+        const occurrenceThatDay = untilLocal.set({ hour: local.hour, minute: local.minute, second: local.second });
+        recurrence.until = (until.allDay || occurrenceThatDay <= untilLocal ? untilLocal : untilLocal.minus({ days: 1 }))
+            .toISODate();
+        // La RFC compte toujours DTSTART comme première occurrence, même si UNTIL est avant
+        if (recurrence.until < local.toISODate()) recurrence.until = local.toISODate();
+    } else if (parts.COUNT) {
+        const count = Number(parts.COUNT);
+        if (!Number.isSafeInteger(count) || count < 1) return null;
+        // null : la dernière occurrence tombe après l'an 9999, la série est gardée sans fin
+        recurrence.until = lastOccurrenceDate(start.date.toUTC().toISO(), recurrence, count);
+    }
+    return recurrence;
 }
 
 // PT1H30M, P1D, -PT15M... -> minutes (négatif si la durée commence par -)
@@ -168,7 +272,24 @@ function parseReminder(alarms) {
     return null;
 }
 
-// Construit un rendez-vous à partir des propriétés d'un VEVENT, ou null s'il est inutilisable
+// Début d'occurrence (ISO UTC) désigné par EXDATE ou RECURRENCE-ID. Une date seule (VALUE=DATE)
+// dans une série à heure fixe désigne l'occurrence de ce jour-là, à l'heure de la série.
+// Une date sans fuseau est lue dans le fuseau du début de la série, comme DTSTART.
+function parseOccurrenceDate(property, value, start) {
+    const date = parseDate({ value, params: property.params }, start.zone);
+    if (!date) return null;
+    if (!date.allDay || start.allDay) return date.date.toUTC().toISO();
+
+    const { hour, minute, second } = start.date;
+    return DateTime.fromObject(
+        { year: date.date.year, month: date.date.month, day: date.date.day, hour, minute, second },
+        { zone: start.zone }
+    ).toUTC().toISO();
+}
+
+// Construit un rendez-vous à partir des propriétés d'un VEVENT, ou null s'il est inutilisable.
+// simplified vaut true quand la répétition du fichier n'a pas pu être reprise exactement.
+// uid, recurrenceId et exceptions servent à relier les occurrences modifiées à leur série.
 function toEvent(properties, alarms, defaultZone) {
     const title = properties.SUMMARY ? unescapeText(properties.SUMMARY.value).trim() : "";
     const start = properties.DTSTART && parseDate(properties.DTSTART, defaultZone);
@@ -186,13 +307,33 @@ function toEvent(properties, alarms, defaultZone) {
     }
     if (!Number.isSafeInteger(duration) || duration <= 0) return null;
 
+    // RDATE : dates ajoutées à la série, que notre modèle ne sait pas stocker
+    const recurrence = properties.RRULE ? parseRule(properties.RRULE.value, start) : null;
+    const simplified = Boolean(properties.RRULE && !recurrence) || Boolean(recurrence && properties.RDATE);
+
+    // Une ligne EXDATE peut contenir plusieurs dates séparées par des virgules
+    const exceptions = recurrence
+        ? [...new Set((properties.EXDATE ?? []).flatMap(property => property.value.split(",")
+            .map(value => parseOccurrenceDate(property, value.trim(), start))
+            .filter(Boolean)))]
+        : [];
+    const recurrenceIdProperty = properties["RECURRENCE-ID"];
+    const recurrenceId = recurrenceIdProperty
+        ? parseOccurrenceDate(recurrenceIdProperty, recurrenceIdProperty.value.trim(), start)
+        : null;
+
     const description = properties.DESCRIPTION ? unescapeText(properties.DESCRIPTION.value).trim() : "";
     return {
-        start: start.date.toUTC().toISO(),
-        duration,
-        title: title || "Sans titre",
-        description: description || null,
-        reminderTime: parseReminder(alarms)
+        event: {
+            start: start.date.toUTC().toISO(),
+            duration,
+            title: title || "Sans titre",
+            description: description || null,
+            reminderTime: parseReminder(alarms),
+            recurrence
+        },
+        meta: { uid: properties.UID?.value.trim() || null, recurrenceId, exceptions },
+        simplified
     };
 }
 
@@ -201,14 +342,21 @@ function toEvent(properties, alarms, defaultZone) {
  * @param {string} text Contenu du fichier
  * @param {string} [defaultZone="Europe/Paris"] Fuseau des heures sans fuseau précisé
  * @returns {{ events: { start: string, duration: number, title: string, description: ?string,
- * reminderTime: ?number }[], skipped: number } | null} null si ce n'est pas un fichier iCalendar
+ * reminderTime: ?number, recurrence: ?Object }[], meta: { uid: ?string, recurrenceId: ?string,
+ * exceptions: string[] }[], skipped: number, simplified: number } | null}
+ * null si ce n'est pas un fichier iCalendar. tooMany vaut true si le fichier a plus de maxEvents VEVENT
+ * (la lecture s'arrête alors). meta[i] accompagne events[i] : UID du VEVENT, occurrence
+ * qu'il remplace (RECURRENCE-ID) et occurrences retirées (EXDATE). simplified compte les répétitions
+ * reprises incomplètement.
  */
-export function parseIcs(text, defaultZone = "Europe/Paris") {
+export function parseIcs(text, defaultZone = "Europe/Paris", maxEvents = Infinity) {
     const lines = unfoldLines(text);
     if (!lines.some(line => line.trim().toUpperCase() === "BEGIN:VCALENDAR")) return null;
 
     const events = [];
+    const meta = [];
     let skipped = 0;
+    let simplified = 0;
     // Pile des composants ouverts : on ne lit que les propriétés directement dans VEVENT ou VALARM
     const stack = [];
     let properties = null;
@@ -222,6 +370,8 @@ export function parseIcs(text, defaultZone = "Europe/Paris") {
             const component = property.value.trim().toUpperCase();
             stack.push(component);
             if (component === "VEVENT") {
+                // Un VEVENT précédent jamais fermé (END:VEVENT manquant) est compté comme ignoré
+                if (properties) skipped++;
                 properties = {};
                 alarms = [];
             } else if (component === "VALARM" && properties) {
@@ -233,22 +383,31 @@ export function parseIcs(text, defaultZone = "Europe/Paris") {
         if (property.name === "END") {
             const component = stack.pop();
             if (component === "VEVENT" && properties) {
-                const event = toEvent(properties, alarms, defaultZone);
-                if (event) events.push(event);
-                else skipped++;
+                const result = toEvent(properties, alarms, defaultZone);
+                if (result) {
+                    // On s'arrête dès que le fichier dépasse la limite, sans lire la suite
+                    if (events.length >= maxEvents) return { events, meta, skipped, simplified, tooMany: true };
+                    events.push(result.event);
+                    meta.push(result.meta);
+                    if (result.simplified) simplified++;
+                } else {
+                    skipped++;
+                }
                 properties = null;
             }
             continue;
         }
 
         const current = stack.at(-1);
-        // Une propriété répétée garde sa première valeur
-        if (current === "VEVENT" && properties && !properties[property.name]) {
+        // EXDATE peut être répété ; les autres propriétés gardent leur première valeur
+        if (current === "VEVENT" && properties && property.name === "EXDATE") {
+            (properties.EXDATE ??= []).push(property);
+        } else if (current === "VEVENT" && properties && !properties[property.name]) {
             properties[property.name] = property;
         } else if (current === "VALARM" && stack.at(-2) === "VEVENT" && alarms.length > 0) {
             alarms.at(-1)[property.name] ??= property;
         }
     }
 
-    return { events, skipped };
+    return { events, meta, skipped, simplified };
 }
