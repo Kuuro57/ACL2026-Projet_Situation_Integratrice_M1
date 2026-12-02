@@ -575,6 +575,27 @@ textarea {
   background: #e0e0e0;
 }
 
+#extra-calendars {
+  display: inline-flex;
+  width: 40%;
+}
+
+.extra-calendar-tag {
+  background-color:#cccccc;
+  border-radius: 10px;
+  padding-left: 10px;
+  padding-top : 3px;
+  padding-bottom: 3px;
+}
+
+.extra-calendar-tag .button {
+  padding : 0px;
+  width:20px;
+  border : 0px;
+  background-color: rgba(0, 0, 0, 0);
+  color: black;
+}
+
 @media (max-width: 480px) {
   body {
     padding: 0;

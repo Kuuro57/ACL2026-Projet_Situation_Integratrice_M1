@@ -82,7 +82,18 @@ export function createCalendarController(calendarService, userService) {
                     timeZone: req.query.timeZone,
                     period: req.params.period
                 });
-                return res.status(200).json(calendar);
+                let result = [calendar]
+                if(req.body) {
+                    for(let i = 0; i < req.body.extraCalendars.length; i++) {
+                        console.log("c")
+                        result.push(calendarService.get(res.locals.user?.id, req.body.extraCalendars[i].calendar_id, {
+                            date: req.query.date,
+                            timeZone: req.query.timeZone,
+                            period: req.params.period
+                        }))
+                    }
+                }
+                return res.status(200).json(result);
             } catch (error) {
                 return respondToError(error, res, "Erreur lors de la récupération du calendrier.");
             }
@@ -181,6 +192,14 @@ export function createCalendarController(calendarService, userService) {
                 return res.status(204).end();
             } catch (error) {
                 return respondToError(error, res, "Erreur lors du retrait du membre.");
+            }
+        },
+
+        getEveryAccessibleCalendar(req, res) {
+            try {
+                return res.status(200).json(calendarService.getEveryAccessibleCalendar(res.locals.user?.id));
+            } catch (error) {
+                return respondToError(error, res, "Erreur lors de la récupération des membres.");
             }
         }
     };

@@ -189,4 +189,8 @@ export class CalendarRepository {
     removeMember(calendarId, userId) {
         return this.calendarDao.removeMember(calendarId, userId);
     }
+
+    getEveryAccessibleCalendar(userId) {
+        return this.calendarDao.getEveryAccessibleCalendar(userId)
+    }
 }

@@ -224,4 +224,12 @@ export class CalendarDAO {
 
         return result.changes > 0;
     }
+
+    getEveryAccessibleCalendar(userId) {
+        return this.database.prepare(
+            `SELECT calendar_id, Calendar.name FROM CalendarUser 
+                JOIN Calendar ON Calendar.id = CalendarUser.calendar_id 
+                WHERE user_id = ?`
+        ).all(userId);
+    }
 }

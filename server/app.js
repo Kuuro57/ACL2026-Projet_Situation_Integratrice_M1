@@ -92,8 +92,9 @@ export function createApp({ database, secret }) {
     .post("/calendars", authenticate, calendarController.create)
     .patch("/calendars/:calendarId", authenticate, calendarController.rename)
     .delete("/calendars/:calendarId", authenticate, calendarController.delete)
-    .get("/calendars/:calendarId/:period", authenticate, calendarController.get)
-    .get("/calendars", authenticate, calendarController.list);
+    .post("/calendars/get/:calendarId/:period", authenticate, calendarController.get)
+    .get("/calendars", authenticate, calendarController.list)
+    .get("/calendars/allowed",authenticate, calendarController.getEveryAccessibleCalendar);
 
   app
     .post("/calendars/:calendarId/events", authenticate, eventController.create)

@@ -438,4 +438,9 @@ export class CalendarService {
             this.calendarRepository.removeMember(id, memberId);
         }, true);
     }
+
+    getEveryAccessibleCalendar(userId) {
+        this.requireUser(userId);
+        return this.calendarRepository.getEveryAccessibleCalendar(userId)
+    }
 }

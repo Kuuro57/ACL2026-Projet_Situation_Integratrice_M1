@@ -34,6 +34,13 @@ const importFileInput = document.querySelector("#import-ics-file");
 const actionsToggle = document.querySelector("#calendar-actions");
 const deleteCalendarButton = document.querySelector("#delete-calendar");
 const deleteCalendarSeparator = document.querySelector("#delete-calendar-separator");
+const addExtraCalendarDialog = document.querySelector("#add-extra-calendar-dialog");
+const addExtraCalendarForm = document.querySelector("#add-extra-calendar-form");
+const addExtraCalendarSubmitButton = document.querySelector("#add-extra-calendar-submit");
+const addExtraCalendarList = document.querySelector("#add-extra-calendar-list");
+const addExtraCalendarMessage = document.querySelector("#add-extra-calendar-form-message");
+const addExtraCalendarButton = document.querySelector("#add-extra-calendar-button");
+const extraCalendarView = document.querySelector("#extra-calendars");
 
 const weekdayFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
 const rangeFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
@@ -58,6 +65,10 @@ let editedEvent = null;
 let calendarName = "";
 let nowLine = null;
 let nowLineDay = null;
+
+let extraCalendars = []
+let availableCalendars = []
+let colors = {}
 
 function mondayOf(date) {
     const result = new Date(date);
@@ -196,6 +207,10 @@ function renderEvent({ event, from, to, lane, lanes }, dayStart, dayEnd) {
     const end = eventEnd(event);
 
     const block = createElement("article", "event");
+    if (!colors[event.calendarId]){
+        colors[event.calendarId] = getRandomColor()
+    }
+    block.style.borderColor = colors[event.calendarId]
     block.style.top = `${(from - dayStart) / (dayEnd - dayStart) * 100}%`;
     block.style.height = `${(to - from) / (dayEnd - dayStart) * 100}%`;
     block.style.setProperty("--lane", lane);
@@ -388,8 +403,12 @@ function render(start, events) {
 
 async function fetchPeriod(period, date) {
     const params = new URLSearchParams({ date: toDateParam(date), timeZone });
-    const response = await fetch(`/calendars/${encodeURIComponent(calendarId)}/${period}?${params}`, {
-        headers: { "Accept": "application/json" }
+    let response = await fetch(`/calendars/get/${encodeURIComponent(calendarId)}/${period}?${params}`, {
+        method : "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({
+            extraCalendars: extraCalendars
+        })
     });
     return { response, data: await response.json() };
 }
@@ -406,9 +425,16 @@ function monthRequests(firstDay) {
 // Un rdv peut revenir dans plusieurs réponses (le mois et une semaine)
 function mergeEvents(results) {
     const events = new Map();
-    for (const { data } of results) {
-        for (const event of data.events) events.set(event.id, event);
+    for( const result of results) {
+        
+    
+        for (const calendar of result.data) {
+            for (const event of calendar.events) {
+                events.set(event.id, event);
+            }
+        }
     }
+
     return [...events.values()].sort((a, b) => new Date(a.start) - new Date(b.start));
 }
 
@@ -457,7 +483,6 @@ async function loadPeriod() {
 
     try {
         const results = await Promise.all(view === "month" ? monthRequests(start) : [fetchPeriod(view, start)]);
-
         // Réponse d'une période qu'on a déjà quittée
         if (request !== lastRequest) return;
 
@@ -472,9 +497,8 @@ async function loadPeriod() {
             showMessage(errorMessages[failed.response.status] || failed.data.error || "Impossible de charger le calendrier");
             return;
         }
-
-        showCalendar(results[0].data.calendar);
-        setCanWrite(writePermissions.has(results[0].data.calendar.permission));
+        showCalendar(results[0].data[0].calendar);
+        setCanWrite(writePermissions.has(results[0].data[0].calendar.permission));
         setCanExport(true);
         render(start, mergeEvents(results));
     } catch (error) {
@@ -794,6 +818,92 @@ async function submitShare(submit) {
     }
 }
 
+async function openAddCalendarDialog() {
+    addExtraCalendarForm.reset();
+    addExtraCalendarMessage.textContent = "";
+
+    while (addExtraCalendarList.children.length > 0) {
+        addExtraCalendarList.removeChild(addExtraCalendarList.children[0])
+    }
+
+    try {
+        const url = `/calendars/allowed`;
+        const response = await fetch(url, { method: "GET", headers: { "Accept": "application/json" } });
+        const data = await response.json();
+
+        if (!response.ok) {
+            showShareMessage(data.error || "Erreur lors de la récupération des calendriers");
+            return;
+        }
+        availableCalendars = data.filter((elt) => {return elt.calendar_id != calendarId})
+        for(let i = 0; i < availableCalendars.length; i++) {
+            if (extraCalendars.filter((elt) => {return elt.calendar_id == availableCalendars[i].calendar_id}) == 0){
+                let option = document.createElement("option")
+                option.value = i
+                option.appendChild(document.createTextNode(availableCalendars[i].name))
+                addExtraCalendarList.appendChild(option)
+            }
+            
+        
+        }
+
+    } catch (error) {
+        console.error(error);
+        showShareMessage(error.message || "Le serveur est inaccessible, réessayez plus tard");
+    } finally {
+        shareSubmitButton.disabled = false;
+    }
+
+    addExtraCalendarDialog.showModal()
+}
+
+async function submitAddCalendar(submit) {
+    submit.preventDefault();
+    let calendar = availableCalendars[addExtraCalendarList.options[addExtraCalendarList.selectedIndex].value]
+    showShareMessage("");
+
+    if (!calendar) {
+        showShareMessage("indiquez le nom d'un calendrier");
+        return;
+    }
+
+    extraCalendars.push(calendar)
+    addExtraCalendarView(calendar)
+    addExtraCalendarDialog.close()
+    loadPeriod()
+    
+}
+
+function addExtraCalendarView(calendar) {
+    let block = document.createElement("div")
+    block.style.borderRadius = "solid 4px"
+    block.appendChild(document.createTextNode(calendar.name))
+    block.classList.add("extra-calendar-tag")
+    
+    let button = document.createElement("button")
+    button.textContent = "x"
+    button.addEventListener("click", () => {
+        for(let i = 0; i < extraCalendars.length; i++){
+            if(extraCalendars[i].calendar_id == calendar.calendar_id){
+                extraCalendars.splice(i,1)
+                return
+            }
+        }
+        extraCalendarView.removeChild(block)
+    })
+    block.appendChild(button)
+    extraCalendarView.appendChild(block)
+}
+
+function getRandomColor() {
+  var letters = '0123456789ABCDEF';
+  var color = '#';
+  for (var i = 0; i < 6; i++) {
+    color += letters[Math.floor(Math.random() * 16)];
+  }
+  return color;
+}
+
 async function updateMember(member, select) {
     const permission = select.value;
     showShareMessage("");
@@ -970,6 +1080,9 @@ document.querySelector("#rename-cancel").addEventListener("click", () => renameD
 
 exportButton.addEventListener("click", exportIcs);
 importButton.addEventListener("click", () => importFileInput.click());
+addExtraCalendarButton.addEventListener("click", () => openAddCalendarDialog())
+document.querySelector("#add-extra-calendar-cancel").addEventListener("click", () => addExtraCalendarDialog.close());
+addExtraCalendarForm.addEventListener("submit", submitAddCalendar)
 importFileInput.addEventListener("change", importIcs);
 
 deleteCalendarButton.addEventListener("click", deleteCalendar);
