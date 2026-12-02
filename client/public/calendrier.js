@@ -529,6 +529,9 @@ function renderSearchSuggestions(events) {
                 // Pour une série, la date affichée est celle de l'occurrence trouvée
                 `${dayFormat.format(new Date(event.start))} · ${timeFormat.format(new Date(event.start))}`
                     + (event.recurrence ? ` · ${describeRecurrence(event.recurrence).toLowerCase()}` : "")
+                    // Résultat d'un agenda affiché en plus : on indique lequel
+                    + (extraCalendars.some(calendar => calendar.id === event.calendarId)
+                        ? ` · ${extraCalendars.find(calendar => calendar.id === event.calendarId).name}` : "")
             ),
             createElement(
                 "span",
@@ -583,6 +586,8 @@ async function searchEvents() {
     if (query) params.set("q", query);
     if (from) params.set("from", from);
     if (to) params.set("to", to);
+    // On cherche aussi dans les agendas affichés en plus
+    if (extraCalendars.length > 0) params.set("extra", extraCalendars.map(calendar => calendar.id).join(","));
 
     eventSearchStatus.textContent = "Recherche en cours…";
     try {

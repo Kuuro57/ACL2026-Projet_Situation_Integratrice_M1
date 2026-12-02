@@ -33,8 +33,17 @@ function parseId(value) {
 
 function parseSearchOptions(options) {
     if (!options || typeof options !== "object" || Array.isArray(options)
-        || Object.keys(options).some(key => !["q", "from", "to"].includes(key))) {
-        throw invalidInput("Les paramètres acceptés sont q, from et to.");
+        || Object.keys(options).some(key => !["q", "from", "to", "extra"].includes(key))) {
+        throw invalidInput("Les paramètres acceptés sont q, from, to et extra.");
+    }
+
+    // extra=2,5 : chercher aussi dans les agendas affichés en plus (vue multi-agenda)
+    if (options.extra !== undefined && typeof options.extra !== "string") {
+        throw invalidInput("Le paramètre extra doit être une liste d'identifiants séparés par des virgules.");
+    }
+    const extra = [...new Set((options.extra ?? "").split(",").filter(Boolean).map(parseId))];
+    if (extra.length > 10) {
+        throw invalidInput("On peut chercher dans au plus 10 agendas en plus.");
     }
 
     const query = options.q === undefined ? "" : options.q;
@@ -66,7 +75,7 @@ function parseSearchOptions(options) {
         throw invalidInput("La borne from doit précéder la borne to.");
     }
 
-    return { query: normalizedQuery, from, to };
+    return { query: normalizedQuery, from, to, extra };
 }
 
 // La date doit préciser son fuseau. On stocke ensuite tout en UTC pour les calendriers.
@@ -414,19 +423,27 @@ export class EventService {
 
         return this.eventRepository.transaction(() => {
             this.requireCalendarRead(userId, id);
+            // Les agendas en plus inaccessibles sont ignorés, comme dans la vue multi-agenda
+            const calendars = [id, ...search.extra.filter(other => other !== id && readPermissions.has(
+                this.eventRepository.findCalendarAccess(other, userId)?.permission
+            ))];
             const now = new Date().toISOString();
+            const seen = new Set();
             // Une série apparaît une fois : à sa première occurrence dans la période demandée, ou pour une
             // recherche de texte seule, à sa prochaine occurrence (sinon la première de la série)
-            const events = this.eventRepository.searchByCalendar(id, {
+            const events = calendars.flatMap(calendar => this.eventRepository.searchByCalendar(calendar, {
                 ...search,
                 limit: MAX_SEARCH_RESULTS + 1
-            }).flatMap(event => {
+            })).flatMap(event => {
                 if (!event.recurrence) return [event];
                 const found = search.from || search.to
                     ? nextOccurrence(event, search.from ?? event.start, search.to)
                     : nextOccurrence(event, now) ?? nextOccurrence(event, event.start);
                 return found ? [found] : [];
-            }).sort((first, second) => Date.parse(first.start) - Date.parse(second.start) || first.id - second.id);
+            })
+                // Un rdv lié à deux des agendas affichés ne sort qu'une fois
+                .filter(event => !seen.has(event.id) && seen.add(event.id))
+                .sort((first, second) => Date.parse(first.start) - Date.parse(second.start) || first.id - second.id);
             return {
                 events: events.slice(0, MAX_SEARCH_RESULTS),
                 hasMore: events.length > MAX_SEARCH_RESULTS

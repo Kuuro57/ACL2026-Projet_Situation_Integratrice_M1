@@ -669,3 +669,33 @@ test("the period view can include other accessible calendars with ?extra", async
     assert.equal((await week("abc")).response.status, 400);
     assert.equal((await week(Array.from({ length: 11 }, (_, index) => index + 100).join(","))).response.status, 400);
 });
+
+test("the search can include other accessible calendars with ?extra", async t => {
+    const { database, request, signUp, createCalendar, addMember } = await fixture(t);
+    const owner = await signUp("owner");
+    const friend = await signUp("friend");
+    const main = await createCalendar(owner, "Principal");
+    const second = await createCalendar(owner, "Second");
+    const hidden = await createCalendar(friend, "Privé");
+    const create = async (calendar, user, title) => (await request(`/calendars/${calendar.id}/events`, {
+        method: "POST", cookie: user.cookie, body: { start: "2026-12-02T09:00:00Z", duration: 60, title }
+    })).data;
+    await create(main, owner, "Réunion principale");
+    await create(second, owner, "Réunion seconde");
+    await create(hidden, friend, "Réunion secrète");
+    // Un même rdv lié aux deux agendas affichés ne doit sortir qu'une fois
+    const shared = await create(main, owner, "Réunion commune");
+    database.prepare("INSERT INTO calendar2Event (calendar_id, event_id) VALUES (?, ?)").run(second.id, shared.id);
+
+    const search = extra => request(`/calendars/${main.id}/events/search?q=r%C3%A9union${extra ? `&extra=${extra}` : ""}`, {
+        cookie: owner.cookie
+    });
+    const titles = response => response.data.events.map(event => event.title).sort();
+
+    assert.deepEqual(titles(await search()), ["Réunion commune", "Réunion principale"]);
+    const all = await search(`${second.id},${hidden.id}`);
+    assert.equal(all.response.status, 200);
+    assert.deepEqual(titles(all), ["Réunion commune", "Réunion principale", "Réunion seconde"]);
+    assert.equal(all.data.events.find(event => event.title === "Réunion seconde").calendarId, second.id);
+    assert.equal((await search("abc")).response.status, 400);
+});
