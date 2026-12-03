@@ -824,6 +824,12 @@ textarea {
   background: #a12626;
 }
 
+@media print {
+  body *:not(.printable, .printable *) {
+    display: none;
+  }
+}
+
 @media (max-width: 480px) {
   body {
     padding: 0;
