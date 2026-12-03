@@ -25,6 +25,7 @@
             <a id="calendar-history" class="dropdown-item" role="menuitem" href="/calendarview/<%= calendarId %>/history" hidden>Voir l'historique</a>
             <button type="button" id="export-ics" class="dropdown-item" role="menuitem" hidden>Exporter (.ics)</button>
             <button type="button" id="import-ics" class="dropdown-item" role="menuitem" hidden>Importer (.ics)</button>
+            <button type="button" id="print-calendar" class="dropdown-item" role="menuitem" hidden>Imprimer le calendrier</button>
             <div id="delete-calendar-separator" class="dropdown-separator" role="separator" hidden></div>
             <button type="button" id="delete-calendar" class="dropdown-item dropdown-item-danger" role="menuitem" hidden>Supprimer l'agenda</button>
           </div>
@@ -84,7 +85,7 @@
       <p id="calendar-message" role="alert" aria-live="polite" hidden></p>
 
       <div class="calendar-scroll">
-        <div id="calendar-grid"></div>
+        <div id="calendar-grid" class="printable"></div>
       </div>
     </main>
 

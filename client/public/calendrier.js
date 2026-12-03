@@ -1468,6 +1468,14 @@ function move(step) {
     loadPeriod();
 }
 
+function printElement(e) {
+  let cloned = e.cloneNode(true);
+  document.body.appendChild(cloned);
+  cloned.classList.add("printable");
+  window.print();
+  document.body.removeChild(cloned);
+}
+
 for (const button of viewButtons) {
     button.addEventListener("click", () => setView(button.dataset.view));
 }
@@ -1530,6 +1538,7 @@ addExtraCalendarForm.addEventListener("submit", submitAddCalendar)
 importFileInput.addEventListener("change", importIcs);
 
 deleteCalendarButton.addEventListener("click", deleteCalendar);
+document.querySelector("#print-calendar").addEventListener("click", () => {printElement(document.querySelector("#calendar-grid"))});
 
 manageSharingButton.addEventListener("click", openShareDialog);
 shareForm.addEventListener("submit", submitShare);
