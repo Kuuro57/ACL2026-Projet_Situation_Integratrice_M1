@@ -83,6 +83,7 @@ const recurrenceUnits = {
 };
 const ownerPermission = "proprietaire";
 const writePermissions = new Set([ownerPermission, "editeur"]);
+const readPermissions = new Set([ownerPermission, "editeur", "visiteur"]);
 
 let view = "week";
 let current = startOfDay(new Date());
@@ -311,9 +312,9 @@ function renderEvent({ event, from, to, lane, lanes }, dayStart, dayEnd) {
     );
     appendLocation(block, event.location);
 
-    if (canEdit(event)) {
+    if (canView(event)) {
         block.tabIndex = 0;
-        block.classList.add("editable");
+        block.classList.toggle("editable", canEdit(event));
         block.addEventListener("click", () => openEventDialog(event));
         block.addEventListener("keydown", (keyEvent) => {
             if (keyEvent.key === "Enter") openEventDialog(event);
@@ -433,8 +434,8 @@ function renderMonthEvent(event, day) {
     item.title = eventTooltip(event);
     applyCalendarColor(item, event);
 
-    if (canEdit(event)) {
-        item.classList.add("editable");
+    if (canView(event)) {
+        item.classList.toggle("editable", canEdit(event));
         item.addEventListener("click", (clickEvent) => {
             // Sinon le clic ouvre aussi la vue jour de la case
             clickEvent.stopPropagation();
@@ -801,12 +802,18 @@ function fromInputValue(value) {
 function openEventDialog(event = null, start = null) {
     editedEvent = event;
     eventForm.reset();
+    const editable = event ? canEdit(event) : canWrite;
     eventFormMessage.textContent = "";
-    eventDialogTitle.textContent = event ? "Modifier le rendez-vous" : "Nouveau rendez-vous";
+    eventDialogTitle.textContent = event ? (editable ? "Modifier le rendez-vous" : "Consulter le rendez-vous") : "Nouveau rendez-vous";
     submitButton.textContent = event ? "Enregistrer" : "Ajouter";
-    deleteButton.hidden = !event;
+    submitButton.hidden = event ? !editable : false;
+    deleteButton.hidden = !event || !editable;
+    eventForm.querySelectorAll("input, select, textarea").forEach(field => {
+        field.disabled = event ? !editable : false;
+    });
+    document.querySelector("#event-cancel").textContent = editable ? "Annuler" : "Fermer";
     // Sur un rdv répété, on choisit de modifier cette occurrence (par défaut) ou toute la série
-    editScope.hidden = !event?.recurrence;
+    editScope.hidden = !event?.recurrence || !editable;
 
     const fields = eventForm.elements;
     fields.frequency.value = event?.recurrence?.frequency ?? "";
@@ -1216,6 +1223,11 @@ async function submitShare(submit) {
 // Un rdv est modifiable si l'utilisateur peut écrire dans l'agenda d'où il vient
 function canEdit(event) {
     return writePermissions.has(calendarPermissions.get(event.calendarId));
+}
+
+// Un rdv est consultable si l'utilisateur a au moins le droit visiteur sur son agenda
+function canView(event) {
+    return readPermissions.has(calendarPermissions.get(event.calendarId));
 }
 
 // La couleur est choisie à l'ajout et reste la même tant que l'agenda est affiché
