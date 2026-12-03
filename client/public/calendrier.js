@@ -62,6 +62,7 @@ const addExtraCalendarList = document.querySelector("#add-extra-calendar-list");
 const addExtraCalendarMessage = document.querySelector("#add-extra-calendar-form-message");
 const addExtraCalendarButton = document.querySelector("#add-extra-calendar-button");
 const extraCalendarView = document.querySelector("#extra-calendars");
+const printButton = document.querySelector("#print-calendar");
 
 const weekdayFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
 const rangeFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
@@ -713,6 +714,10 @@ function setCanDelete(value) {
     deleteCalendarSeparator.hidden = !value;
 }
 
+function setCanPrint(value) {
+    printButton.hidden = !value;
+}
+
 function showCalendar(calendar) {
     calendarName = calendar.name;
     calendarNameLabel.textContent = calendar.name;
@@ -721,6 +726,7 @@ function showCalendar(calendar) {
     setCanManageSharing(calendar.permission === ownerPermission);
     setCanViewHistory(calendar.permission === ownerPermission);
     setCanDelete(calendar.permission === ownerPermission);
+    setCanPrint(true)
 }
 
 async function loadPeriod() {
@@ -742,6 +748,7 @@ async function loadPeriod() {
             setCanManageSharing(false);
             setCanViewHistory(false);
             setCanDelete(false);
+            setCanPrint(false)
             render(start, []);
             showMessage(errorMessages[failed.response.status] || failed.data.error || "Impossible de charger le calendrier");
             return;
@@ -770,6 +777,7 @@ async function loadPeriod() {
         setCanManageSharing(false);
         setCanViewHistory(false);
         setCanDelete(false);
+        setCanPrint(false)
         render(start, []);
         showMessage("Le serveur est inaccessible, réessayez plus tard");
     }
