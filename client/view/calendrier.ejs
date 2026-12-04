@@ -42,10 +42,19 @@
         </div>
 
         <nav class="period-navigation" aria-label="Changer de période">
-          <button type="button" id="add-event" aria-label="Ajouter un événement" hidden>&plus;</button>
-          <button type="button" id="previous-period" aria-label="Période précédente">&lt;</button>
-          <button type="button" id="current-period">Aujourd'hui</button>
-          <button type="button" id="next-period" aria-label="Période suivante">&gt;</button>
+          <button type="button" id="add-event" class="button-primary button-square"
+            aria-label="Ajouter un événement" title="Nouveau rendez-vous" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          </button>
+          <button type="button" id="previous-period" class="icon-button"
+            aria-label="Période précédente" title="Période précédente">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+          </button>
+          <button type="button" id="current-period" class="button-secondary">Aujourd'hui</button>
+          <button type="button" id="next-period" class="icon-button"
+            aria-label="Période suivante" title="Période suivante">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+          </button>
         </nav>
       </header>
 
@@ -81,7 +90,7 @@
         </div>
       </section>
 
-      <p id="calendar-message" role="alert" aria-live="polite" hidden></p>
+      <p id="calendar-message" class="calendar-message" role="alert" aria-live="polite" hidden></p>
 
       <div class="calendar-scroll">
         <div id="calendar-grid"></div>
@@ -145,29 +154,30 @@
           <textarea id="event-description" name="description" rows="3"></textarea>
         </div>
 
-        <div class="form-field">
-          <label for="event-location">Lieu (facultatif)</label>
-          <input id="event-location" name="location" type="text" />
+        <div class="form-row">
+          <div class="form-field">
+            <label for="event-location">Lieu (facultatif)</label>
+            <input id="event-location" name="location" type="text" />
+          </div>
+          <div class="form-field">
+            <label for="event-reminder">Rappel</label>
+            <select id="event-reminder" name="reminderTime">
+              <option value="">Aucun</option>
+              <option value="5">5 minutes avant</option>
+              <option value="15">15 minutes avant</option>
+              <option value="30">30 minutes avant</option>
+              <option value="60">1 heure avant</option>
+              <option value="1440">1 jour avant</option>
+            </select>
+          </div>
         </div>
 
-        <div class="form-field">
-          <label for="event-reminder">Rappel</label>
-          <select id="event-reminder" name="reminderTime">
-            <option value="">Aucun</option>
-            <option value="5">5 minutes avant</option>
-            <option value="15">15 minutes avant</option>
-            <option value="30">30 minutes avant</option>
-            <option value="60">1 heure avant</option>
-            <option value="1440">1 jour avant</option>
-          </select>
-        </div>
-
-        <p id="event-form-message" role="alert" aria-live="polite"></p>
+        <p id="event-form-message" class="field-error" role="alert" aria-live="polite"></p>
 
         <div class="dialog-actions">
           <button type="button" id="event-delete" class="button-danger" hidden>Supprimer</button>
           <button type="button" id="event-cancel" class="button-secondary">Annuler</button>
-          <button type="submit" id="event-submit">Ajouter</button>
+          <button type="submit" id="event-submit" class="button-primary">Ajouter</button>
         </div>
       </form>
     </dialog>
@@ -176,7 +186,7 @@
       <div class="delete-recurring">
         <h2 id="delete-recurring-title">Supprimer un rendez-vous répété</h2>
         <p id="delete-recurring-text"></p>
-        <p id="delete-recurring-message" role="alert" aria-live="polite"></p>
+        <p id="delete-recurring-message" class="field-error" role="alert" aria-live="polite"></p>
         <div class="delete-recurring-actions">
           <button type="button" id="delete-occurrence" class="button-danger">Cette occurrence uniquement</button>
           <button type="button" id="delete-following" class="button-danger">Cette occurrence et les suivantes</button>
@@ -196,11 +206,11 @@
           <input id="calendar-new-name" name="name" type="text" maxlength="100" autocomplete="off" required />
         </div>
 
-        <p id="rename-form-message" role="alert" aria-live="polite"></p>
+        <p id="rename-form-message" class="field-error" role="alert" aria-live="polite"></p>
 
         <div class="dialog-actions">
           <button type="button" id="rename-cancel" class="button-secondary">Annuler</button>
-          <button type="submit" id="rename-submit">Enregistrer</button>
+          <button type="submit" id="rename-submit" class="button-primary">Enregistrer</button>
         </div>
       </form>
     </dialog>
@@ -222,11 +232,11 @@
               <option value="visiteur">Visiteur</option>
             </select>
           </div>
-          <button type="submit" id="share-submit">Ajouter</button>
+          <button type="submit" id="share-submit" class="button-primary">Ajouter</button>
         </form>
         <p class="share-help">Un éditeur peut ajouter et modifier les rendez-vous. Un visiteur peut seulement les consulter.</p>
 
-        <p id="share-message" role="alert" aria-live="polite"></p>
+        <p id="share-message" class="field-error" role="alert" aria-live="polite"></p>
 
         <section aria-labelledby="share-members-title">
           <h3 id="share-members-title">Personnes ayant accès</h3>
@@ -242,17 +252,18 @@
     <dialog id="add-extra-calendar-dialog" aria-labelledby="add-extra-calendar-dialog-title">
       <form id="add-extra-calendar-form" novalidate>
         <h2 id="add-extra-calendar-dialog-title">Afficher un autre agenda</h2>
+        <p class="dialog-help">Ses rendez-vous apparaissent dans la grille avec leur propre couleur.</p>
 
         <div class="form-field">
           <label for="add-extra-calendar-list">Agenda</label>
           <select id="add-extra-calendar-list" name="calendar" required></select>
         </div>
 
-        <p id="add-extra-calendar-form-message" role="alert" aria-live="polite"></p>
+        <p id="add-extra-calendar-form-message" class="field-error" role="alert" aria-live="polite"></p>
 
         <div class="dialog-actions">
           <button type="button" id="add-extra-calendar-cancel" class="button-secondary">Annuler</button>
-          <button type="submit" id="add-extra-calendar-submit">Ajouter</button>
+          <button type="submit" id="add-extra-calendar-submit" class="button-primary">Afficher</button>
         </div>
       </form>
     </dialog>
