@@ -191,7 +191,7 @@ function describeRecurrence({ frequency, interval, until }) {
 }
 
 function eventTooltip(event) {
-    const lines = [event.title];
+    const lines = [event.title, `${timeFormat.format(new Date(event.start))} – ${timeFormat.format(eventEnd(event))}`];
     if (event.recurrence) lines.push(describeRecurrence(event.recurrence));
     if (event.description) lines.push(event.description);
     if (event.location) lines.push(`Lieu : ${event.location}`);
@@ -227,11 +227,12 @@ function renderDayHeader(day, today) {
     return header;
 }
 
+// Une graduation par heure, centrée sur son trait : minuit est omis, il serait coupé par l'en-tête
 function renderHours() {
     const column = createElement("div", "hours-column");
 
-    for (let hour = 0; hour < 24; hour += 2) {
-        const label = createElement("span", "hour-label", `${String(hour).padStart(2, "0")} h`);
+    for (let hour = 1; hour < 24; hour++) {
+        const label = createElement("span", "hour-label", timeFormat.format(new Date(2000, 0, 1, hour)));
         label.style.top = `${hour / 24 * 100}%`;
         column.append(label);
     }
@@ -304,10 +305,18 @@ function renderEvent({ event, from, to, lane, lanes }, dayStart, dayEnd) {
     block.style.height = `${(bottom - top) / (24 * 60) * 100}%`;
     block.style.setProperty("--lane", lane);
     block.style.setProperty("--lanes", lanes);
+    // Moins de 45 min : pas la place pour deux lignes, le titre puis l'heure de début sur une seule
+    // (l'heure de fin reste dans l'infobulle)
+    const compact = bottom - top < 45;
+    block.classList.toggle("compact", compact);
     block.title = eventTooltip(event);
     block.append(
         createElement("strong", "event-title", displayTitle(event)),
-        createElement("span", "event-time", `${timeFormat.format(start)} – ${timeFormat.format(end)}`)
+        createElement(
+            "span",
+            "event-time",
+            compact ? timeFormat.format(start) : `${timeFormat.format(start)} – ${timeFormat.format(end)}`
+        )
     );
     appendLocation(block, event.location);
 
@@ -392,6 +401,7 @@ function renderTimeGrid(days, events) {
     const columns = days.map((day) => {
         const column = createElement("div", "day-column");
         column.classList.toggle("today", isSameDay(day, today));
+        column.classList.toggle("weekend", day.getDay() === 0 || day.getDay() === 6);
         if (canWrite) enableSlotCreation(column, day);
         grid.append(column);
         return column;
@@ -413,10 +423,11 @@ function renderTimeGrid(days, events) {
         positionNowLine();
     }
 
-    // On descend à 7h au premier affichage de la grille (et en revenant de la vue mois)
+    // On descend à 7h au premier affichage de la grille (et en revenant de la vue mois),
+    // un peu au-dessus pour que la graduation de 7h, centrée sur son trait, ne soit pas coupée
     if (!hasScrolled) {
         const hourHeight = columns[0].offsetHeight / 24;
-        scrollArea.scrollTop = SCROLL_TO_HOUR * hourHeight;
+        scrollArea.scrollTop = SCROLL_TO_HOUR * hourHeight - 12;
         hasScrolled = true;
     }
 }
@@ -424,11 +435,12 @@ function renderTimeGrid(days, events) {
 function renderMonthEvent(event, day) {
     const start = new Date(event.start);
     const item = createElement("span", "month-event");
-    item.append(createElement(
-        "span",
-        "month-event-title",
-        `${start < day ? "(suite)" : timeFormat.format(start)} ${displayTitle(event)}`
-    ));
+    const label = createElement("span", "month-event-title");
+    label.append(
+        createElement("span", "month-event-time", start < day ? "(suite)" : timeFormat.format(start)),
+        document.createTextNode(` ${displayTitle(event)}`)
+    );
+    item.append(label);
     appendLocation(item, event.location);
     item.title = eventTooltip(event);
     applyCalendarColor(item, event);
@@ -1228,10 +1240,11 @@ function nextExtraColor() {
     return EXTRA_COLORS.find(color => !used.has(color)) ?? EXTRA_COLORS[extraCalendars.length % EXTRA_COLORS.length];
 }
 
-// Les rdv d'un agenda en plus prennent sa couleur ; ceux de l'agenda principal gardent le style par défaut
+// Les rdv d'un agenda en plus prennent sa couleur (bordure et fond teinté, voir --event-color) ;
+// ceux de l'agenda principal gardent la couleur par défaut (--calendar-main)
 function applyCalendarColor(element, event) {
     const color = extraColor(event.calendarId);
-    if (color) element.style.borderLeftColor = color;
+    if (color) element.style.setProperty("--event-color", color);
 }
 
 function renderExtraCalendars() {
