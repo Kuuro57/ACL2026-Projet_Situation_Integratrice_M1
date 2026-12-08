@@ -28,6 +28,8 @@ const deleteOccurrenceButton = document.querySelector("#delete-occurrence");
 const deleteFollowingButton = document.querySelector("#delete-following");
 const deleteSeriesButton = document.querySelector("#delete-series");
 const calendarNameLabel = document.querySelector("#calendar-name");
+const calendarRoleBadge = document.querySelector("#calendar-role");
+const breadcrumbCurrent = document.querySelector("#breadcrumb-current");
 const renameButton = document.querySelector("#rename-calendar");
 const renameDialog = document.querySelector("#rename-dialog");
 const renameForm = document.querySelector("#rename-form");
@@ -61,7 +63,14 @@ const addExtraCalendarSubmitButton = document.querySelector("#add-extra-calendar
 const addExtraCalendarList = document.querySelector("#add-extra-calendar-list");
 const addExtraCalendarMessage = document.querySelector("#add-extra-calendar-form-message");
 const addExtraCalendarButton = document.querySelector("#add-extra-calendar-button");
-const extraCalendarView = document.querySelector("#extra-calendars");
+const shownCalendarsSection = document.querySelector("#shown-calendars-section");
+const shownCalendarsList = document.querySelector("#shown-calendars");
+const mainCalendarItem = document.querySelector("#main-calendar-item");
+const mainCalendarName = document.querySelector("#main-calendar-name");
+const currentUser = document.querySelector("#current-user");
+const currentUserAvatar = document.querySelector("#current-user-avatar");
+const currentUserName = document.querySelector("#current-user-name");
+const logoutButton = document.querySelector("#logout-button");
 
 const weekdayFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
 const rangeFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
@@ -83,6 +92,11 @@ const recurrenceUnits = {
 };
 const ownerPermission = "proprietaire";
 const writePermissions = new Set([ownerPermission, "editeur"]);
+const permissionLabels = {
+    proprietaire: "Propriétaire",
+    editeur: "Éditeur",
+    visiteur: "Visiteur"
+};
 
 let view = "week";
 let current = startOfDay(new Date());
@@ -698,10 +712,12 @@ function setCanWrite(value) {
 }
 
 // Tous les membres peuvent exporter, y compris les visiteurs :
-// le menu « Actions » a donc toujours au moins un élément quand l'agenda est accessible
+// le menu « ⋯ » a donc toujours au moins un élément quand l'agenda est accessible.
+// Afficher d'autres agendas à côté est aussi ouvert à tous
 function setCanExport(value) {
     exportButton.hidden = !value;
     actionsToggle.hidden = !value;
+    addExtraCalendarButton.hidden = !value;
 }
 
 // Seul le propriétaire voit le bouton pour renommer l'agenda
@@ -724,10 +740,30 @@ function setCanDelete(value) {
     deleteCalendarSeparator.hidden = !value;
 }
 
+/**
+ * Retire toutes les actions de la page quand l'agenda n'a pas pu être chargé
+ */
+function disableCalendarActions() {
+    setCanWrite(false);
+    setCanExport(false);
+    setCanRename(false);
+    setCanManageSharing(false);
+    setCanViewHistory(false);
+    setCanDelete(false);
+    calendarRoleBadge.hidden = true;
+    shownCalendarsSection.hidden = true;
+}
+
 function showCalendar(calendar) {
     calendarName = calendar.name;
     calendarNameLabel.textContent = calendar.name;
+    breadcrumbCurrent.textContent = calendar.name;
+    mainCalendarName.textContent = calendar.name;
+    mainCalendarName.title = calendar.name;
+    shownCalendarsSection.hidden = false;
     document.title = calendar.name;
+    calendarRoleBadge.textContent = permissionLabels[calendar.permission] ?? calendar.permission;
+    calendarRoleBadge.hidden = false;
     setCanRename(calendar.permission === ownerPermission);
     setCanManageSharing(calendar.permission === ownerPermission);
     setCanViewHistory(calendar.permission === ownerPermission);
@@ -747,12 +783,7 @@ async function loadPeriod() {
 
         const failed = results.find(({ response }) => !response.ok);
         if (failed) {
-            setCanWrite(false);
-            setCanExport(false);
-            setCanRename(false);
-            setCanManageSharing(false);
-            setCanViewHistory(false);
-            setCanDelete(false);
+            disableCalendarActions();
             render(start, []);
             showMessage(errorMessages[failed.response.status] || failed.data.error || "Impossible de charger le calendrier");
             return;
@@ -775,12 +806,7 @@ async function loadPeriod() {
     } catch (error) {
         console.error(error);
         if (request !== lastRequest) return;
-        setCanWrite(false);
-        setCanExport(false);
-        setCanRename(false);
-        setCanManageSharing(false);
-        setCanViewHistory(false);
-        setCanDelete(false);
+        disableCalendarActions();
         render(start, []);
         showMessage("Le serveur est inaccessible, réessayez plus tard");
     }
@@ -1118,12 +1144,6 @@ async function submitRename(submit) {
     }
 }
 
-const permissionLabels = {
-    proprietaire: "Propriétaire",
-    editeur: "Éditeur",
-    visiteur: "Visiteur"
-};
-
 function membersUrl(username = "") {
     const base = `/calendars/${encodeURIComponent(calendarId)}/members`;
     return username ? `${base}/${encodeURIComponent(username)}` : base;
@@ -1247,22 +1267,33 @@ function applyCalendarColor(element, event) {
     if (color) element.style.setProperty("--event-color", color);
 }
 
+// Liste « Agendas affichés » de la barre latérale : l'agenda principal, puis ceux en plus avec leur croix
 function renderExtraCalendars() {
-    extraCalendarView.replaceChildren(...extraCalendars.map(calendar => {
-        const tag = createElement("span", "extra-calendar-tag");
-        tag.style.borderLeftColor = extraColor(calendar.id);
-        tag.append(createElement("span", "extra-calendar-name", calendar.name));
+    shownCalendarsList.replaceChildren(mainCalendarItem, ...extraCalendars.map(calendar => {
+        const item = createElement("li", "shown-calendar");
 
-        const remove = createElement("button", "extra-calendar-remove", "×");
+        const swatch = createElement("span", "calendar-swatch");
+        swatch.style.setProperty("--calendar-color", extraColor(calendar.id));
+        swatch.setAttribute("aria-hidden", "true");
+
+        const name = createElement("span", "shown-calendar-name", calendar.name);
+        name.title = calendar.name;
+
+        const remove = createElement("button", "shown-calendar-remove");
         remove.type = "button";
+        remove.title = "Ne plus afficher";
         remove.setAttribute("aria-label", `Ne plus afficher l'agenda ${calendar.name}`);
+        remove.textContent = "✕";
         remove.addEventListener("click", () => {
             extraCalendars = extraCalendars.filter(other => other.id !== calendar.id);
             renderExtraCalendars();
+            // La ligne disparaît : le focus revient sur le bouton d'ajout plutôt que sur la page
+            addExtraCalendarButton.focus();
             loadPeriod();
         });
-        tag.append(remove);
-        return tag;
+
+        item.append(swatch, name, remove);
+        return item;
     }));
 }
 
@@ -1474,6 +1505,44 @@ async function deleteCalendar() {
     }
 }
 
+/**
+ * Affiche l'utilisateur connecté dans l'en-tête, avec le bouton de déconnexion.
+ * Sans session, l'en-tête reste vide : le message d'erreur de l'agenda suffit
+ */
+async function loadCurrentUser() {
+    try {
+        const response = await fetch("/users/me", { headers: { "Accept": "application/json" } });
+        if (!response.ok) return;
+
+        const { user } = await response.json();
+        currentUserName.textContent = user.username;
+        currentUserAvatar.textContent = user.username.charAt(0);
+        currentUser.title = `Connecté en tant que ${user.username}`;
+        currentUser.hidden = false;
+        logoutButton.hidden = false;
+    } catch (error) {
+        console.error(error);
+    }
+}
+
+/**
+ * Ferme la session puis renvoie vers l'accueil
+ */
+async function logout() {
+    logoutButton.disabled = true;
+    try {
+        const response = await fetch("/users/logout", { method: "POST" });
+        if (!response.ok) {
+            throw new Error("La déconnexion a échoué");
+        }
+        window.location.assign("/");
+    } catch (error) {
+        console.error(error);
+        showMessage("La déconnexion a échoué, réessayez plus tard");
+        logoutButton.disabled = false;
+    }
+}
+
 function move(step) {
     if (view === "day") current = addDays(current, step);
     if (view === "week") current = addDays(current, 7 * step);
@@ -1556,5 +1625,8 @@ document.querySelector("#current-period").addEventListener("click", () => {
     loadPeriod();
 });
 
+logoutButton.addEventListener("click", logout);
+
 setInterval(positionNowLine, NOW_LINE_REFRESH);
+loadCurrentUser();
 loadPeriod();

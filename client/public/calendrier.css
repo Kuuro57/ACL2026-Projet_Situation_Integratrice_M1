@@ -1,5 +1,6 @@
 :root {
   --hour-height: 48px;
+  --header-height: 64px;
   --page: #f5f6f8;
   --surface: #ffffff;
   --surface-muted: #fafbfc;
@@ -42,18 +43,11 @@
 }
 
 body {
+  height: 100vh;
+  height: 100dvh;
   margin: 0;
-  padding: 24px;
-}
-
-main {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 24px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-small);
+  display: flex;
+  flex-direction: column;
 }
 
 h1,
@@ -78,20 +72,14 @@ h3 {
 
 /* ---------- Icônes et boutons ---------- */
 
+/* Symbole placé dans un bouton : un simple caractère (+, ✎, ↺…), centré dans une case fixe */
 .icon {
   width: 18px;
-  height: 18px;
   flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.icon-filled {
-  fill: currentColor;
-  stroke: none;
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1;
+  text-align: center;
 }
 
 button {
@@ -184,14 +172,10 @@ button:disabled {
   background: var(--hover);
 }
 
-.icon-button-small {
-  width: 28px;
-  height: 28px;
-}
-
-.icon-button-small .icon {
-  width: 16px;
-  height: 16px;
+/* Les flèches ‹ › sont des caractères étroits : on les grossit pour qu'elles restent faciles à viser */
+.icon-button .icon {
+  width: auto;
+  font-size: 24px;
 }
 
 /* ---------- Champs de formulaire ---------- */
@@ -266,28 +250,241 @@ textarea {
   min-height: 0;
 }
 
-/* ---------- Titre de l'agenda et actions ---------- */
+/* ---------- En-tête de l'application (mêmes dimensions que sur l'accueil) ---------- */
 
-.back-link {
-  display: inline-block;
-  margin-bottom: 12px;
-  color: var(--text-muted);
-  font-size: 0.9rem;
-  font-weight: 600;
+.app-header {
+  min-height: var(--header-height);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 20px;
+  padding: 0 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.app-brand {
+  color: var(--text);
+  font-size: 1.05rem;
+  font-weight: 700;
   text-decoration: none;
 }
 
-.back-link:hover {
+.breadcrumb {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 20px;
+  border-left: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  line-height: 24px;
+}
+
+.breadcrumb a {
+  flex: none;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.breadcrumb a:hover {
   color: var(--text);
   text-decoration: underline;
 }
+
+.breadcrumb-current {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Séparateur dessiné seulement quand le nom de l'agenda est connu, et non lu par les lecteurs d'écran */
+.breadcrumb-current::before {
+  margin-right: 8px;
+  color: var(--line-strong);
+  font-weight: 400;
+  content: "/" / "";
+}
+
+.breadcrumb-current:empty {
+  display: none;
+}
+
+.app-header-account {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.current-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.avatar {
+  width: 30px;
+  height: 30px;
+  display: inline-grid;
+  place-items: center;
+  color: #ffffff;
+  background: var(--accent);
+  border-radius: 50%;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+/* ---------- Mise en page : barre latérale + zone principale ---------- */
+
+.calendar-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr);
+}
+
+.calendar-sidebar {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 20px 16px;
+  overflow-y: auto;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+
+.new-event-button {
+  width: 100%;
+  min-height: 42px;
+}
+
+/* Agendas affichés */
+.sidebar-title {
+  margin-bottom: 8px;
+  padding: 0 6px;
+  color: var(--text-subtle);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.shown-calendars {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shown-calendar {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 3px 3px 8px;
+  border-radius: var(--radius-small);
+  font-size: 0.9rem;
+}
+
+.shown-calendar:hover {
+  background: var(--hover);
+}
+
+.calendar-swatch {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  background: var(--calendar-color, var(--calendar-main));
+  border-radius: 3px;
+}
+
+.shown-calendar-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shown-calendar-remove {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  color: var(--text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-small);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.shown-calendar-remove:hover {
+  color: #ffffff;
+  background: var(--danger);
+}
+
+/* Avec une souris, la croix n'apparaît qu'au survol de la ligne */
+@media (hover: hover) {
+  .shown-calendar-remove {
+    opacity: 0;
+  }
+
+  .shown-calendar:hover .shown-calendar-remove,
+  .shown-calendar-remove:focus-visible {
+    opacity: 1;
+  }
+}
+
+.sidebar-add {
+  width: 100%;
+  justify-content: flex-start;
+  margin-top: 6px;
+  padding: 0 8px;
+  font-weight: 500;
+}
+
+.sidebar-add .icon {
+  width: 16px;
+  font-size: 16px;
+}
+
+.calendar-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 24px 24px;
+}
+
+/* ---------- Titre de l'agenda et actions ---------- */
 
 .calendar-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 20px;
+  gap: 12px 16px;
+}
+
+.calendar-title {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 #calendar-name {
@@ -298,55 +495,46 @@ textarea {
   overflow-wrap: anywhere;
 }
 
-/* Le menu « Actions » est poussé tout à droite du titre */
-.calendar-heading .calendar-actions {
+.role-badge {
+  flex: none;
+  padding: 3px 9px;
+  color: var(--text-muted);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.calendar-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
 }
 
-/* Agendas affichés en plus : une étiquette par agenda, avec sa couleur à gauche */
-#extra-calendars {
-  min-width: 0;
+/* Plus précis que dropdown.css (chargé après ce fichier) : icône à gauche de chaque action */
+.calendar-actions .dropdown-menu .dropdown-item {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.extra-calendar-tag {
-  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 3px 2px 10px;
-  background: var(--surface-muted);
-  border: 1px solid var(--line);
-  border-left: 4px solid var(--calendar-main);
-  border-radius: var(--radius-small);
-  font-size: 0.85rem;
+  gap: 10px;
 }
 
-.extra-calendar-name {
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.extra-calendar-remove {
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  padding: 0;
+.calendar-actions .dropdown-item .icon {
+  width: 16px;
+  font-size: 16px;
   color: var(--text-muted);
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
-  font-size: 1rem;
-  line-height: 1;
 }
 
-.extra-calendar-remove:hover {
-  color: #ffffff;
-  background: var(--danger);
+.calendar-actions .dropdown-item-danger .icon,
+.calendar-actions .dropdown-item:hover .icon,
+.calendar-actions .dropdown-item:focus-visible .icon {
+  color: inherit;
+}
+
+.calendar-actions .dropdown-menu {
+  min-width: 230px;
+  border-radius: 8px;
 }
 
 /* ---------- Barre d'outils : période, recherche, vue ---------- */
@@ -357,22 +545,23 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
+}
+
+.toolbar-navigation,
+.toolbar-tools {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .period-navigation {
   display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-/* Bouton « + » carré, de la hauteur des autres */
-.button-square {
-  width: 36px;
-  padding: 0;
+  gap: 2px;
 }
 
 #period-label {
+  margin-left: 6px;
   font-size: 1.15rem;
   font-weight: 600;
   white-space: nowrap;
@@ -416,16 +605,6 @@ textarea {
 .calendar-search {
   position: relative;
   z-index: 10;
-  margin-bottom: 16px;
-}
-
-.calendar-search-toggle svg {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-width: 2;
 }
 
 .calendar-search-panel {
@@ -497,7 +676,7 @@ textarea {
 /* ---------- Messages ---------- */
 
 .calendar-message {
-  margin: 0 0 16px;
+  margin: 0;
   padding: 10px 14px;
   color: #8a1c12;
   background: var(--danger-soft);
@@ -516,13 +695,22 @@ textarea {
 
 /* ---------- Grille ---------- */
 
-.calendar-scroll {
-  max-height: calc(100vh - 290px);
-  overflow: auto;
+.calendar-surface {
+  min-height: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow-small);
+}
+
+.calendar-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
 }
 
 /* Vues jour (1 colonne) et semaine (7 colonnes) */
@@ -1100,21 +1288,86 @@ dialog h2 {
   border-color: var(--danger);
 }
 
+/* ---------- Écrans moyens : la barre latérale passe au-dessus ---------- */
+
+@media (max-width: 960px) {
+  body {
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .calendar-layout {
+    display: block;
+  }
+
+  .calendar-sidebar {
+    flex-flow: row wrap;
+    align-items: flex-start;
+    gap: 12px 24px;
+    padding: 16px;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .new-event-button {
+    width: auto;
+  }
+
+  .sidebar-section {
+    min-width: 0;
+    flex: 1 1 260px;
+  }
+
+  .calendar-main {
+    padding: 16px;
+  }
+
+  .calendar-surface {
+    height: 72vh;
+    min-height: 460px;
+    flex: none;
+  }
+}
+
 /* ---------- Petits écrans ---------- */
 
 @media (max-width: 640px) {
-  body {
-    padding: 0;
+  .app-header {
+    gap: 12px;
+    padding: 0 16px;
   }
 
-  main {
-    padding: 16px;
-    border: 0;
-    border-radius: 0;
+  .breadcrumb {
+    padding-left: 12px;
+  }
+
+  .breadcrumb a,
+  .current-user-name {
+    display: none;
+  }
+
+  .breadcrumb-current::before {
+    content: none;
   }
 
   .view-switch button {
     padding: 0 10px;
+  }
+
+  .calendar-heading-actions {
+    margin-left: 0;
+  }
+
+  .toolbar-navigation,
+  .toolbar-tools {
+    width: 100%;
+  }
+
+  #period-label {
+    overflow: hidden;
+    font-size: 1rem;
+    text-overflow: ellipsis;
   }
 
   .form-row,

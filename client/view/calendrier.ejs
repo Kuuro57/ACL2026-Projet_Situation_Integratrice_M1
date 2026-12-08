@@ -8,95 +8,169 @@
     <link rel="stylesheet" href="/assets/dropdown.css" />
   </head>
   <body>
-    <main id="calendar" data-calendar-id="<%= calendarId %>">
-      <a class="back-link" href="/">&larr; Mes agendas</a>
+    <!-- Barre du haut : retour à la liste des agendas et utilisateur connecté -->
+    <header class="app-header">
+      <a class="app-brand" href="/">Agenda</a>
 
-      <div class="calendar-heading">
-        <h1 id="calendar-name"></h1>
-        <div id="extra-calendars"></div>
-        <!-- Les actions sur l'agenda : chaque élément est masqué si l'utilisateur n'a pas le droit -->
-        <div class="dropdown calendar-actions">
-          <button type="button" id="calendar-actions" class="button-secondary dropdown-toggle"
-            aria-haspopup="menu" aria-expanded="false" aria-controls="calendar-actions-menu" hidden>Actions</button>
-          <div id="calendar-actions-menu" class="dropdown-menu dropdown-menu-end" role="menu" aria-labelledby="calendar-actions" hidden>
-            <button type="button" id="add-extra-calendar-button" class="dropdown-item" role="menuitem">Afficher un autre agenda</button>
-            <button type="button" id="rename-calendar" class="dropdown-item" role="menuitem" hidden>Renommer</button>
-            <button type="button" id="manage-sharing" class="dropdown-item" role="menuitem" hidden>Gérer le partage</button>
-            <a id="calendar-history" class="dropdown-item" role="menuitem" href="/calendarview/<%= calendarId %>/history" hidden>Voir l'historique</a>
-            <button type="button" id="export-ics" class="dropdown-item" role="menuitem" hidden>Exporter (.ics)</button>
-            <button type="button" id="import-ics" class="dropdown-item" role="menuitem" hidden>Importer (.ics)</button>
-            <div id="delete-calendar-separator" class="dropdown-separator" role="separator" hidden></div>
-            <button type="button" id="delete-calendar" class="dropdown-item dropdown-item-danger" role="menuitem" hidden>Supprimer l'agenda</button>
-          </div>
-        </div>
-        <input type="file" id="import-ics-file" accept=".ics,text/calendar" hidden />
+      <nav class="breadcrumb" aria-label="Fil d'Ariane">
+        <a href="/">Mes agendas</a>
+        <span id="breadcrumb-current" class="breadcrumb-current" aria-current="page"></span>
+      </nav>
+
+      <div class="app-header-account">
+        <p id="current-user" class="current-user" hidden>
+          <span id="current-user-avatar" class="avatar" aria-hidden="true"></span>
+          <span id="current-user-name" class="current-user-name"></span>
+        </p>
+        <button type="button" id="logout-button" class="button-secondary" hidden>Déconnexion</button>
       </div>
+    </header>
 
-      <header class="calendar-toolbar">
-        <h2 id="period-label"></h2>
-
-        <div class="view-switch" role="group" aria-label="Choisir la vue">
-          <button type="button" data-view="day" aria-pressed="false">Jour</button>
-          <button type="button" data-view="week" aria-pressed="true">Semaine</button>
-          <button type="button" data-view="month" aria-pressed="false">Mois</button>
-        </div>
-
-        <nav class="period-navigation" aria-label="Changer de période">
-          <button type="button" id="add-event" class="button-primary button-square"
-            aria-label="Ajouter un événement" title="Nouveau rendez-vous" hidden>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-          </button>
-          <button type="button" id="previous-period" class="icon-button"
-            aria-label="Période précédente" title="Période précédente">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
-          </button>
-          <button type="button" id="current-period" class="button-secondary">Aujourd'hui</button>
-          <button type="button" id="next-period" class="icon-button"
-            aria-label="Période suivante" title="Période suivante">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
-          </button>
-        </nav>
-      </header>
-
-      <section class="calendar-search" aria-label="Recherche de rendez-vous">
-        <button type="button" id="toggle-event-search" class="button-secondary calendar-search-toggle"
-          aria-expanded="false" aria-controls="event-search-panel" aria-label="Ouvrir la recherche">
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            <circle cx="10.5" cy="10.5" r="6.5"></circle>
-            <path d="m15.5 15.5 5 5"></path>
-          </svg>
-          <span id="event-search-toggle-label">Rechercher</span>
+    <div id="calendar" class="calendar-layout" data-calendar-id="<%= calendarId %>">
+      <!-- Barre latérale : ajout d'un rendez-vous et agendas affichés -->
+      <aside class="calendar-sidebar" aria-label="Navigation de l'agenda">
+        <button type="button" id="add-event" class="button-primary new-event-button" hidden>
+          <span class="icon" aria-hidden="true">+</span>
+          Nouveau rendez-vous
         </button>
-        <div id="event-search-panel" class="calendar-search-panel" hidden>
-          <div class="calendar-search-fields">
-            <div class="form-field calendar-search-query">
-              <label for="event-search">Rechercher un rendez-vous</label>
-              <input id="event-search" type="search" autocomplete="off" role="combobox"
-                aria-autocomplete="list" aria-expanded="false" aria-controls="event-search-suggestions"
-                placeholder="Titre ou description" />
-            </div>
-            <div class="form-field">
-              <label for="event-search-from">À partir du</label>
-              <input id="event-search-from" type="date" />
-            </div>
-            <div class="form-field">
-              <label for="event-search-to">Jusqu'au</label>
-              <input id="event-search-to" type="date" />
-            </div>
-            <button type="button" id="clear-event-search" class="button-secondary">Effacer</button>
+
+        <!-- Masquée tant que l'agenda n'est pas chargé -->
+        <section id="shown-calendars-section" class="sidebar-section" aria-labelledby="shown-calendars-title" hidden>
+          <h2 id="shown-calendars-title" class="sidebar-title">Agendas affichés</h2>
+          <ul id="shown-calendars" class="shown-calendars">
+            <li id="main-calendar-item" class="shown-calendar">
+              <span class="calendar-swatch" aria-hidden="true"></span>
+              <span id="main-calendar-name" class="shown-calendar-name"></span>
+            </li>
+          </ul>
+          <button type="button" id="add-extra-calendar-button" class="button-ghost sidebar-add" hidden>
+            <span class="icon" aria-hidden="true">+</span>
+            Afficher un autre agenda
+          </button>
+        </section>
+      </aside>
+
+      <main class="calendar-main">
+        <!-- Titre de l'agenda et actions -->
+        <div class="calendar-heading">
+          <div class="calendar-title">
+            <h1 id="calendar-name"></h1>
+            <span id="calendar-role" class="role-badge" hidden></span>
           </div>
-          <ul id="event-search-suggestions" class="event-search-suggestions" role="listbox" hidden></ul>
-          <p id="event-search-status" class="event-search-status" aria-live="polite"></p>
+
+          <!-- Les actions sur l'agenda : chaque élément est masqué si l'utilisateur n'a pas le droit -->
+          <div class="calendar-heading-actions">
+            <button type="button" id="manage-sharing" class="button-secondary" hidden>
+              Partager
+            </button>
+
+            <!-- Menu « … » regroupant les autres actions -->
+            <div class="dropdown calendar-actions">
+              <button type="button" id="calendar-actions" class="icon-button dropdown-toggle dropdown-toggle-icon"
+                aria-label="Autres actions sur l'agenda" title="Autres actions" aria-haspopup="menu"
+                aria-expanded="false" aria-controls="calendar-actions-menu" hidden>
+                <span class="icon" aria-hidden="true">⋯</span>
+              </button>
+              <div id="calendar-actions-menu" class="dropdown-menu dropdown-menu-end" role="menu"
+                aria-labelledby="calendar-actions" hidden>
+                <button type="button" id="rename-calendar" class="dropdown-item" role="menuitem" hidden>
+                  <span class="icon" aria-hidden="true">✎</span>
+                  Renommer
+                </button>
+                <a id="calendar-history" class="dropdown-item" role="menuitem"
+                  href="/calendarview/<%= calendarId %>/history" hidden>
+                  <span class="icon" aria-hidden="true">↺</span>
+                  Voir l'historique
+                </a>
+                <button type="button" id="import-ics" class="dropdown-item" role="menuitem" hidden>
+                  <span class="icon" aria-hidden="true">↑</span>
+                  Importer un fichier .ics
+                </button>
+                <button type="button" id="export-ics" class="dropdown-item" role="menuitem" hidden>
+                  <span class="icon" aria-hidden="true">↓</span>
+                  Exporter en .ics
+                </button>
+                <div id="delete-calendar-separator" class="dropdown-separator" role="separator" hidden></div>
+                <button type="button" id="delete-calendar" class="dropdown-item dropdown-item-danger" role="menuitem" hidden>
+                  <span class="icon" aria-hidden="true">✕</span>
+                  Supprimer l'agenda
+                </button>
+              </div>
+            </div>
+            <input type="file" id="import-ics-file" accept=".ics,text/calendar" hidden />
+          </div>
         </div>
-      </section>
 
-      <p id="calendar-message" class="calendar-message" role="alert" aria-live="polite" hidden></p>
+        <!-- Barre d'outils : navigation entre les périodes et choix de la vue -->
+        <div class="calendar-toolbar">
+          <div class="toolbar-navigation">
+            <button type="button" id="current-period" class="button-secondary">Aujourd'hui</button>
+            <div class="period-navigation" role="group" aria-label="Changer de période">
+              <button type="button" id="previous-period" class="icon-button"
+                aria-label="Période précédente" title="Période précédente">
+                <span class="icon" aria-hidden="true">‹</span>
+              </button>
+              <button type="button" id="next-period" class="icon-button"
+                aria-label="Période suivante" title="Période suivante">
+                <span class="icon" aria-hidden="true">›</span>
+              </button>
+            </div>
+            <h2 id="period-label"></h2>
+          </div>
 
-      <div class="calendar-scroll">
-        <div id="calendar-grid"></div>
-      </div>
-    </main>
+          <div class="toolbar-tools">
+            <div class="view-switch" role="group" aria-label="Choisir la vue">
+              <button type="button" data-view="day" aria-pressed="false">Jour</button>
+              <button type="button" data-view="week" aria-pressed="true">Semaine</button>
+              <button type="button" data-view="month" aria-pressed="false">Mois</button>
+            </div>
+          </div>
+        </div>
 
+        <!-- Recherche de rendez-vous : le bouton déplie le panneau des critères -->
+        <section class="calendar-search" aria-label="Recherche de rendez-vous">
+          <button type="button" id="toggle-event-search" class="button-secondary calendar-search-toggle"
+            aria-expanded="false" aria-controls="event-search-panel" aria-label="Ouvrir la recherche">
+            <span class="icon" aria-hidden="true">⌕</span>
+            <span id="event-search-toggle-label">Rechercher</span>
+          </button>
+          <div id="event-search-panel" class="calendar-search-panel" hidden>
+            <div class="calendar-search-fields">
+              <div class="form-field calendar-search-query">
+                <label for="event-search">Rechercher un rendez-vous</label>
+                <input id="event-search" type="search" autocomplete="off" role="combobox"
+                  aria-autocomplete="list" aria-expanded="false" aria-controls="event-search-suggestions"
+                  placeholder="Titre ou description" />
+              </div>
+              <div class="form-field">
+                <label for="event-search-from">À partir du</label>
+                <input id="event-search-from" type="date" />
+              </div>
+              <div class="form-field">
+                <label for="event-search-to">Jusqu'au</label>
+                <input id="event-search-to" type="date" />
+              </div>
+              <button type="button" id="clear-event-search" class="button-secondary">Effacer</button>
+            </div>
+            <ul id="event-search-suggestions" class="event-search-suggestions" role="listbox" hidden></ul>
+            <p id="event-search-status" class="event-search-status" aria-live="polite"></p>
+          </div>
+        </section>
+
+        <p id="calendar-message" class="calendar-message" role="alert" aria-live="polite" hidden></p>
+
+        <!-- Grille du calendrier, remplie par calendrier.js -->
+        <div class="calendar-surface">
+          <div class="calendar-scroll">
+            <div id="calendar-grid"></div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- Fenêtres (dialog) ouvertes par calendrier.js -->
+
+    <!-- Création et modification d'un rendez-vous -->
     <dialog id="event-dialog" aria-labelledby="event-dialog-title">
       <form id="event-form" novalidate>
         <h2 id="event-dialog-title">Nouveau rendez-vous</h2>
@@ -182,6 +256,7 @@
       </form>
     </dialog>
 
+    <!-- Suppression d'un rendez-vous qui se répète -->
     <dialog id="delete-recurring-dialog" aria-labelledby="delete-recurring-title">
       <div class="delete-recurring">
         <h2 id="delete-recurring-title">Supprimer un rendez-vous répété</h2>
@@ -197,6 +272,7 @@
       </div>
     </dialog>
 
+    <!-- Renommage de l'agenda -->
     <dialog id="rename-dialog" aria-labelledby="rename-dialog-title">
       <form id="rename-form" novalidate>
         <h2 id="rename-dialog-title">Renommer l'agenda</h2>
@@ -215,6 +291,7 @@
       </form>
     </dialog>
 
+    <!-- Gestion des personnes qui ont accès à l'agenda -->
     <dialog id="share-dialog" aria-labelledby="share-dialog-title">
       <div class="share-panel">
         <h2 id="share-dialog-title">Partage de l'agenda</h2>
@@ -249,6 +326,7 @@
       </div>
     </dialog>
 
+    <!-- Affichage d'un autre agenda dans la même grille -->
     <dialog id="add-extra-calendar-dialog" aria-labelledby="add-extra-calendar-dialog-title">
       <form id="add-extra-calendar-form" novalidate>
         <h2 id="add-extra-calendar-dialog-title">Afficher un autre agenda</h2>
