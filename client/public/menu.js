@@ -1,7 +1,9 @@
 const signedOutPanel = document.querySelector("#signed-out-panel");
 const signedInPanel = document.querySelector("#signed-in-panel");
 const navigation = document.querySelector("#menu-navigation");
-const userLabel = document.querySelector("#menu-user");
+const currentUser = document.querySelector("#current-user");
+const currentUserAvatar = document.querySelector("#current-user-avatar");
+const currentUserName = document.querySelector("#current-user-name");
 const ownedCalendarList = document.querySelector("#owned-calendar-list");
 const firstCalendarForm = document.querySelector("#first-calendar-form");
 const firstCalendarInput = document.querySelector("#first-calendar-name");
@@ -25,7 +27,7 @@ function showSignedOut() {
   signedInPanel.hidden = true;
   signedOutPanel.hidden = false;
   navigation.hidden = true;
-  userLabel.hidden = true;
+  currentUser.hidden = true;
   logoutButton.hidden = true;
 }
 
@@ -33,8 +35,11 @@ function showSignedIn(user) {
   signedOutPanel.hidden = true;
   signedInPanel.hidden = false;
   navigation.hidden = false;
-  userLabel.textContent = `Connecté en tant que ${user.username}`;
-  userLabel.hidden = false;
+  // Même affichage que dans un agenda : l'initiale dans une pastille, puis le nom
+  currentUserAvatar.textContent = user.username.charAt(0);
+  currentUserName.textContent = user.username;
+  currentUser.title = `Connecté en tant que ${user.username}`;
+  currentUser.hidden = false;
   logoutButton.hidden = false;
 }
 

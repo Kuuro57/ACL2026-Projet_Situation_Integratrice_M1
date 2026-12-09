@@ -5,20 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title><%= title %></title>
     <link rel="stylesheet" href="/assets/menu.css" />
+    <link rel="stylesheet" href="/assets/header.css" />
     <link rel="stylesheet" href="/assets/dropdown.css" />
   </head>
   <body class="page-menu">
+    <!-- Barre du haut, identique à celle d'un agenda (styles communs dans header.css) -->
     <header class="app-header">
       <a class="app-brand" href="/">Agenda</a>
 
-      <nav id="menu-navigation" class="tab-bar" aria-label="Navigation principale" hidden>
-        <a class="tab-link is-active" href="/" aria-current="page">Mes agendas</a>
-        <a class="tab-link" href="/calendars/nouveau">Ajouter un agenda</a>
+      <nav id="menu-navigation" class="breadcrumb" aria-label="Fil d'Ariane" hidden>
+        <span class="breadcrumb-current" aria-current="page">Mes agendas</span>
       </nav>
 
       <div class="app-header-account">
-        <p id="menu-user" class="menu-user" hidden></p>
-        <button id="logout-button" class="button-secondary" type="button" hidden>Déconnexion</button>
+        <p id="current-user" class="current-user" hidden>
+          <span id="current-user-avatar" class="avatar" aria-hidden="true"></span>
+          <span id="current-user-name" class="current-user-name"></span>
+        </p>
+        <button type="button" id="logout-button" class="button-secondary" hidden>Déconnexion</button>
       </div>
     </header>
 
@@ -34,9 +38,12 @@
       <section id="signed-in-panel" hidden>
         <p id="menu-message" role="status" aria-live="polite"></p>
 
-        <div class="calendar-search">
-          <label for="calendar-search-input">Rechercher un agenda</label>
-          <input id="calendar-search-input" type="search" placeholder="Rechercher un agenda" autocomplete="off" />
+        <div class="menu-toolbar">
+          <div class="calendar-search">
+            <label for="calendar-search-input">Rechercher un agenda</label>
+            <input id="calendar-search-input" type="search" placeholder="Rechercher un agenda" autocomplete="off" />
+          </div>
+          <a class="button-link" href="/calendars/nouveau">Ajouter un agenda</a>
         </div>
 
         <section class="calendar-section" aria-labelledby="owned-calendars-title">
