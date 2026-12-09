@@ -250,99 +250,6 @@ textarea {
   min-height: 0;
 }
 
-/* ---------- En-tête de l'application (mêmes dimensions que sur l'accueil) ---------- */
-
-.app-header {
-  min-height: var(--header-height);
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 20px;
-  padding: 0 24px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
-}
-
-.app-brand {
-  color: var(--text);
-  font-size: 1.05rem;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.breadcrumb {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-left: 20px;
-  border-left: 1px solid var(--line);
-  color: var(--text-muted);
-  font-size: 0.92rem;
-  line-height: 24px;
-}
-
-.breadcrumb a {
-  flex: none;
-  color: var(--text-muted);
-  text-decoration: none;
-}
-
-.breadcrumb a:hover {
-  color: var(--text);
-  text-decoration: underline;
-}
-
-.breadcrumb-current {
-  overflow: hidden;
-  color: var(--text);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Séparateur dessiné seulement quand le nom de l'agenda est connu, et non lu par les lecteurs d'écran */
-.breadcrumb-current::before {
-  margin-right: 8px;
-  color: var(--line-strong);
-  font-weight: 400;
-  content: "/" / "";
-}
-
-.breadcrumb-current:empty {
-  display: none;
-}
-
-.app-header-account {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 12px;
-  margin-left: auto;
-}
-
-.current-user {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.9rem;
-}
-
-.avatar {
-  width: 30px;
-  height: 30px;
-  display: inline-grid;
-  place-items: center;
-  color: #ffffff;
-  background: var(--accent);
-  border-radius: 50%;
-  font-size: 0.8rem;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
 /* ---------- Mise en page : barre latérale + zone principale ---------- */
 
 .calendar-layout {
@@ -1333,24 +1240,6 @@ dialog h2 {
 /* ---------- Petits écrans ---------- */
 
 @media (max-width: 640px) {
-  .app-header {
-    gap: 12px;
-    padding: 0 16px;
-  }
-
-  .breadcrumb {
-    padding-left: 12px;
-  }
-
-  .breadcrumb a,
-  .current-user-name {
-    display: none;
-  }
-
-  .breadcrumb-current::before {
-    content: none;
-  }
-
   .view-switch button {
     padding: 0 10px;
   }

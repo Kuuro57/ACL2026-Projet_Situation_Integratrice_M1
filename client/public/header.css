@@ -1,0 +1,158 @@
+/* En-tête commun au menu principal et à l'affichage d'un agenda */
+
+.app-header {
+  min-height: 64px;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 20px;
+  padding: 0 24px;
+  color: #1f2329;
+  background: #ffffff;
+  border-bottom: 1px solid #e3e6ea;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* Les éléments ci-dessous ont un display: flex, qui l'emporterait sur l'attribut hidden */
+.app-header [hidden] {
+  display: none;
+}
+
+.app-header :focus-visible {
+  outline: 2px solid #1f2329;
+  outline-offset: 2px;
+}
+
+.app-brand {
+  color: #1f2329;
+  font-size: 1.05rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* Fil d'Ariane : « Mes agendas / Nom de l'agenda » */
+.breadcrumb {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 20px;
+  border-left: 1px solid #e3e6ea;
+  color: #5b6370;
+  font-size: 0.92rem;
+  line-height: 24px;
+}
+
+.breadcrumb a {
+  flex: none;
+  color: #5b6370;
+  text-decoration: none;
+}
+
+.breadcrumb a:hover {
+  color: #1f2329;
+  text-decoration: underline;
+}
+
+.breadcrumb-current {
+  overflow: hidden;
+  color: #1f2329;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Séparateur « / » entre deux éléments du fil d'Ariane, non lu par les lecteurs d'écran */
+.breadcrumb > * + *::before {
+  margin-right: 8px;
+  color: #cdd2d8;
+  font-weight: 400;
+  content: "/" / "";
+}
+
+/* Le nom de l'agenda est rempli par le JS : tant qu'il est vide, rien ne s'affiche */
+.breadcrumb-current:empty {
+  display: none;
+}
+
+.app-header-account {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.current-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: #5b6370;
+  font-size: 0.9rem;
+}
+
+/* Pastille ronde avec l'initiale de l'utilisateur */
+.avatar {
+  width: 30px;
+  height: 30px;
+  display: inline-grid;
+  place-items: center;
+  color: #ffffff;
+  background: #1f2329;
+  border-radius: 50%;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+/* Bouton « Déconnexion » : plus précis que le .button-secondary de chaque page, pour être identique partout */
+.app-header .button-secondary {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 14px;
+  color: #1f2329;
+  background: #ffffff;
+  border: 1px solid #cdd2d8;
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 6%);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.app-header .button-secondary:hover {
+  background: #f1f3f5;
+}
+
+.app-header .button-secondary:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+/* Petits écrans : on garde l'essentiel (nom de l'agenda, initiale, déconnexion) */
+@media (max-width: 640px) {
+  .app-header {
+    gap: 12px;
+    padding: 0 16px;
+  }
+
+  .breadcrumb {
+    padding-left: 12px;
+  }
+
+  .breadcrumb a,
+  .current-user-name {
+    display: none;
+  }
+
+  .breadcrumb > * + *::before {
+    content: none;
+  }
+}
