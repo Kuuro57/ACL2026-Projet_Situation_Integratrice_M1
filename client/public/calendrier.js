@@ -92,6 +92,7 @@ const recurrenceUnits = {
 };
 const ownerPermission = "proprietaire";
 const writePermissions = new Set([ownerPermission, "editeur"]);
+const readPermissions = new Set([ownerPermission, "editeur", "visiteur"]);
 const permissionLabels = {
     proprietaire: "Propriétaire",
     editeur: "Éditeur",
